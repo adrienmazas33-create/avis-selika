@@ -3,7 +3,7 @@
    remplacer les [champs] en gardant la mise en forme du texte voisin, retirer le surlignage,
    recopier le conseiller, changer une photo, lire/écrire des repères (tags). */
 'use strict';
-const VERSION = '0.1.3';
+const VERSION = '0.2.0';
 
 // Données fictives : les pages du prototype sont publiques, les coordonnées réelles n'y figurent pas.
 // (Version finale : la liste viendra des réglages de l'agence, comme Listes.txt aujourd'hui.)
