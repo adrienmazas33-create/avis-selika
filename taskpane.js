@@ -3,6 +3,7 @@
    remplacer les [champs] en gardant la mise en forme du texte voisin, retirer le surlignage,
    recopier le conseiller, changer une photo, lire/écrire des repères (tags). */
 'use strict';
+const VERSION = '0.1.3';
 
 // Données fictives : les pages du prototype sont publiques, les coordonnées réelles n'y figurent pas.
 // (Version finale : la liste viendra des réglages de l'agence, comme Listes.txt aujourd'hui.)
@@ -93,7 +94,7 @@ async function diagnostic() {
   for (let i = 1; i <= 10; i++) if (Office.context.requirements.isSetSupported('PowerPointApi', '1.' + i)) ok.push('1.' + i);
   const d = Office.context.diagnostics || {};
   $('etat').textContent = `PowerPoint ${d.platform || ''} ${d.version || ''} — API ${ok.length ? ok[ok.length - 1] : 'aucune'}`;
-  log('API PowerPoint disponibles : ' + (ok.join(', ') || 'aucune'));
+  log('Panneau v' + VERSION + ' — API PowerPoint disponibles : ' + (ok.join(', ') || 'aucune'));
   await PowerPoint.run(async (ctx) => {
     const t = ctx.presentation.tags.getItemOrNullObject('AVIS_SELIKA');
     const ty = ctx.presentation.tags.getItemOrNullObject('TYPE');
