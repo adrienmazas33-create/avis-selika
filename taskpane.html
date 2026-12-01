@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avis Sélika (prototype)</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+  :root { --vert: #00906F; --vertf: #006F59; --jaune: #F9E700; --pale: #EBF5EC; --encre: #222; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, "Segoe UI", Aptos, sans-serif; color: var(--encre); background: #fff; }
+  header { background: var(--vert); color: #fff; padding: 12px 14px; border-bottom: 3px solid var(--jaune); }
+  header h1 { margin: 0; font-size: 17px; }
+  header p { margin: 2px 0 0; font-size: 11px; opacity: .85; }
+  section { padding: 12px 14px; border-bottom: 1px solid #e3ece7; }
+  h2 { margin: 0 0 8px; font-size: 13px; color: var(--vertf); text-transform: uppercase; letter-spacing: .04em; }
+  label { display: block; font-size: 12px; color: #555; margin: 6px 0 2px; }
+  input, select { width: 100%; padding: 7px 8px; font: inherit; border: 1px solid #c9d8d1; border-radius: 6px; }
+  button { margin-top: 10px; width: 100%; padding: 9px; font: inherit; font-weight: 600; color: #fff;
+           background: var(--vert); border: 0; border-bottom: 3px solid var(--jaune); border-radius: 6px; cursor: pointer; }
+  button.leger { background: #fff; color: var(--vertf); border: 1px solid #c9d8d1; font-weight: 500; }
+  #propositions { list-style: none; margin: 2px 0 0; padding: 0; border-radius: 6px; overflow: hidden; }
+  #propositions li { padding: 6px 8px; background: var(--pale); border-bottom: 1px solid #fff; cursor: pointer; font-size: 13px; }
+  #propositions li:hover { background: #d8ecdc; }
+  #restants { font-size: 12px; color: #2E7D57; word-break: break-word; }
+  #journal { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+  #journal li { padding: 4px 0; border-bottom: 1px dotted #ddd; }
+  #journal li.ok { color: #1d6b3a; } #journal li.err { color: #b8325f; }
+  body.occupe { cursor: progress; } body.occupe button { opacity: .6; pointer-events: none; }
+</style>
+</head>
+<body>
+<header><h1>Avis de valeur</h1><p id="etat">Chargement…</p></header>
+
+<section>
+  <h2>1 · Client</h2>
+  <label for="civilite">Civilité</label>
+  <select id="civilite"><option></option><option>Monsieur</option><option>Madame</option><option>Monsieur et Madame</option></select>
+  <label for="nom">Nom du client</label>
+  <input id="nom" autocomplete="off">
+  <label for="adresse">Adresse du bien</label>
+  <input id="adresse" autocomplete="off" placeholder="Tapez le début de l'adresse">
+  <ul id="propositions"></ul>
+  <label for="cpville">Code postal et ville</label>
+  <input id="cpville" autocomplete="off">
+  <button id="btnClient">Valider</button>
+</section>
+
+<section>
+  <h2>2 · Conseiller</h2>
+  <select id="conseiller"></select>
+  <button id="btnConseiller">Valider</button>
+  <button id="btnPhoto" class="leger">Changer la photo du conseiller…</button>
+  <input id="fichierPhoto" type="file" accept="image/*" hidden>
+</section>
+
+<section>
+  <h2>Champs restants</h2>
+  <div id="restants">…</div>
+  <button id="btnScan" class="leger">Relire le document</button>
+</section>
+
+<section>
+  <h2>Journal de l'essai</h2>
+  <button id="btnDiag" class="leger">Diagnostic</button>
+  <ul id="journal"></ul>
+</section>
+
+<script src="taskpane.js"></script>
+</body>
+</html>
