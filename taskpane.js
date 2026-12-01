@@ -294,17 +294,23 @@ async function changerPhotoBase64(f) {
     const tag = ph.shape.tags.getItemOrNullObject('CONSEILLER'); tag.load('value');
     await ctx.sync();
     const ancienTag = tag.isNullObject ? '' : tag.value;
+    const avant = ctx.presentation.slides.getItem(ph.slide.id).shapes;
+    avant.load('items/id');
+    await ctx.sync();
+    const idsAvant = new Set(avant.items.map((s) => s.id));
     // 1) aller sur la diapo, 2) insérer l'image au même endroit, 3) supprimer l'ancienne, 4) renommer + repère
     ctx.presentation.setSelectedSlides([ph.slide.id]);
     await ctx.sync();
     await new Promise((ok, ko) => Office.context.document.setSelectedDataAsync(b64,
       { coercionType: Office.CoercionType.Image, imageLeft: left, imageTop: top, imageWidth: width, imageHeight: height },
       (r) => (r.status === Office.AsyncResultStatus.Succeeded ? ok() : ko(new Error(r.error.message)))));
-    const sel = ctx.presentation.getSelectedShapes();
-    sel.load('items/id,items/name');
+    // la nouvelle image : la forme de la diapo qui n'existait pas avant l'insertion
+    const formes = ctx.presentation.slides.getItem(ph.slide.id).shapes;
+    formes.load('items/id,items/name,items/type');
     await ctx.sync();
-    if (!sel.items.length) { log('Image insérée, mais introuvable ensuite (sélection vide).', 'err'); return; }
-    const neuve = sel.items[0];
+    const nouvelles = formes.items.filter((s) => !idsAvant.has(s.id));
+    if (nouvelles.length !== 1) { log(`Image insérée, mais ${nouvelles.length} forme(s) nouvelle(s) trouvée(s).`, 'err'); return; }
+    const neuve = nouvelles[0];
     ph.shape.delete();
     neuve.name = 'Photo conseiller';
     if (ancienTag) neuve.tags.add('CONSEILLER', ancienTag);
