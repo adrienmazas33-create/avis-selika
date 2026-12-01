@@ -14,11 +14,47 @@ const TEXTE_TYPES = ['GeometricShape', 'TextBox', 'Placeholder', 'Callout', 'Fre
 const MARQUE = 'E3F1E9'; // surlignage des champs
 
 const $ = (id) => document.getElementById(id);
+const JOURNAL = [];
 function log(msg, cls) {
   const li = document.createElement('li');
   li.textContent = msg;
   if (cls) li.className = cls;
   $('journal').prepend(li);
+  JOURNAL.push((cls === 'err' ? '!! ' : '') + msg);
+}
+// Le journal est aussi écrit dans le document (repère JOURNAL_ESSAI), pour être relu hors de PowerPoint.
+async function ecrireJournal() {
+  await PowerPoint.run(async (ctx) => {
+    ctx.presentation.tags.add('JOURNAL_ESSAI', JOURNAL.join(' || ').slice(-3500));
+    await ctx.sync();
+  });
+}
+
+// ---------- essai automatique ----------
+// Si le fichier s'appelle « Essai web… » et n'a pas encore été essayé, le scénario se joue tout seul.
+async function essaiAuto() {
+  const url = decodeURIComponent(Office.context.document.url || '');
+  if (!/Essai web/i.test(url)) return;
+  const fait = await PowerPoint.run(async (ctx) => {
+    const t = ctx.presentation.tags.getItemOrNullObject('ESSAI_FAIT'); t.load('value'); await ctx.sync();
+    return !t.isNullObject;
+  });
+  if (fait) { log('Essai automatique déjà joué sur ce fichier.'); return; }
+  log('Essai automatique : début.');
+  $('civilite').value = 'Monsieur et Madame';
+  $('nom').value = 'Dupont-Essai';
+  $('adresse').value = '15 Allée Stora';
+  $('cpville').value = '33120 Arcachon';
+  await garde(remplirClient);
+  await garde(remplirConseiller);
+  try {
+    const r = await fetch('icone-80.png');
+    const b = await r.blob();
+    await garde(() => changerPhotoBase64(b));
+  } catch (e) { log('Photo (essai) : ' + e.message, 'err'); }
+  await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('ESSAI_FAIT', new Date().toISOString()); await ctx.sync(); });
+  log('Essai automatique : fin.', 'ok');
+  await ecrireJournal();
 }
 
 Office.onReady((info) => {
@@ -38,7 +74,11 @@ Office.onReady((info) => {
   $('btnScan').onclick = () => garde(afficherChamps);
   $('btnDiag').onclick = () => garde(diagnostic);
   $('adresse').oninput = suggererAdresse;
-  diagnostic().then(afficherChamps).catch((e) => log('Erreur : ' + e.message, 'err'));
+  // le panneau se rouvre tout seul avec ce document
+  Office.context.document.settings.set('Office.AutoShowTaskpaneWithDocument', true);
+  Office.context.document.settings.saveAsync();
+  diagnostic().then(afficherChamps).then(essaiAuto).then(ecrireJournal)
+    .catch((e) => { log('Erreur : ' + e.message, 'err'); ecrireJournal(); });
 });
 
 async function garde(f) {
@@ -107,7 +147,9 @@ async function afficherChamps() {
 }
 
 // ---------- remplacement d'un champ, comme RemplacerPlage du VBA ----------
-// La valeur prend la mise en forme du caractère voisin non surligné, et le surlignage est retiré.
+// Astuce du VBA : la valeur est écrite « à partir » du caractère voisin (hors champ), dont elle prend
+// toute la mise en forme — surlignage compris, c'est-à-dire aucun. Le champ est ensuite effacé.
+const FIN_LIGNE = /[\r\n\v\u000b]/;
 async function remplacerChamp(ctx, cle, valeur) {
   const { zones } = await zonesTexte(ctx);
   let n = 0;
@@ -117,50 +159,30 @@ async function remplacerChamp(ctx, cle, valeur) {
     while (p >= 0) { positions.push(p); p = z.text.indexOf(cle, p + cle.length); }
     let texte = z.text;
     for (const pos of positions.reverse()) {   // de la fin vers le début : les positions restent valables
-      // voisin : avant le champ si possible, sinon après
-      let vIdx = -1;
-      if (pos > 0 && !/[\r\n\v]/.test(texte[pos - 1])) vIdx = pos - 1;
-      else if (pos + cle.length < texte.length && !/[\r\n\v]/.test(texte[pos + cle.length])) vIdx = pos + cle.length;
-      let voisin = null;
-      if (vIdx >= 0) {
-        voisin = z.tr.getSubstring(vIdx, 1).font;
-        voisin.load('name,size,color,bold,italic,underline');
+      const fin = pos + cle.length;
+      const avant = pos > 0 && !FIN_LIGNE.test(texte[pos - 1]) && texte[pos - 1] !== ']';
+      const apres = fin < texte.length && !FIN_LIGNE.test(texte[fin]) && texte[fin] !== '[';
+      if (valeur === '') {
+        z.tr.getSubstring(pos, cle.length).text = '';
+      } else if (avant) {
+        // « X[champ] » -> « Xvaleur » : la plage commence par X, le nouveau texte prend son format
+        z.tr.getSubstring(pos - 1, cle.length + 1).text = texte[pos - 1] + valeur;
+      } else if (apres) {
+        // « [champ]Y » : d'abord « Y » -> « valeurY » (format de Y), puis effacer le champ
+        z.tr.getSubstring(fin, 1).text = valeur + texte[fin];
         await ctx.sync();
+        z.tr.getSubstring(pos, cle.length).text = '';
+      } else {
+        z.tr.getSubstring(pos, cle.length).text = valeur;
+        await ctx.sync();
+        z.tr.getSubstring(pos, valeur.length).font.color = '#000000';
       }
-      const plage = z.tr.getSubstring(pos, cle.length);
-      plage.text = valeur;
       await ctx.sync();
-      if (valeur.length) {
-        const neuf = z.tr.getSubstring(pos, valeur.length).font;
-        if (voisin) {
-          neuf.name = voisin.name; neuf.size = voisin.size; neuf.color = voisin.color;
-          neuf.bold = voisin.bold; neuf.italic = voisin.italic; neuf.underline = voisin.underline;
-        } else {
-          neuf.color = '#000000';
-        }
-        await ctx.sync();
-        await retirerSurlignage(ctx, neuf);
-      }
-      texte = texte.slice(0, pos) + valeur + texte.slice(pos + cle.length);
+      texte = texte.slice(0, pos) + valeur + texte.slice(fin);
       n++;
     }
   }
   return n;
-}
-
-let surlignageSignale = false;
-async function retirerSurlignage(ctx, font) {
-  // propriété « highlightColor » : présente dans les versions récentes de l'API
-  try {
-    font.load('highlightColor');
-    await ctx.sync();
-    if (font.highlightColor === undefined) throw new Error('propriété absente');
-    font.highlightColor = null;
-    await ctx.sync();
-  } catch (e) {
-    try { font.highlightColor = 'None'; await ctx.sync(); return; } catch (e2) { /* rien */ }
-    if (!surlignageSignale) { log('Surlignage vert pâle : impossible de le retirer par l\'API (' + e.message + ').', 'err'); surlignageSignale = true; }
-  }
 }
 
 // ---------- étape 1 : client ----------
@@ -182,6 +204,7 @@ async function remplirClient() {
     log(`Client : ${n} champ(s) remplacé(s) en ${Math.round(performance.now() - t0)} ms.`, 'ok');
   });
   await afficherChamps();
+  await ecrireJournal();
 }
 
 // propositions de la Base Adresse Nationale
@@ -257,8 +280,13 @@ function lireBase64(f) {
 async function changerPhoto() {
   const f = $('fichierPhoto').files[0];
   if (!f) return;
-  const b64 = await lireBase64(f);
   $('fichierPhoto').value = '';
+  await changerPhotoBase64(f);
+  await ecrireJournal();
+}
+
+async function changerPhotoBase64(f) {
+  const b64 = await lireBase64(f);
   await PowerPoint.run(async (ctx) => {
     const ph = await trouverForme(ctx, 'Photo conseiller');
     if (!ph) { log('Forme « Photo conseiller » introuvable.', 'err'); return; }
