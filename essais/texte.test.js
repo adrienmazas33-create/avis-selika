@@ -77,5 +77,17 @@ egal(T.PhraseContexte(t, c.s, c.e), 'et Mme ______', 'contexte (coupé après «
 // ordre des formes
 egal(T.Ordre([{ top: 100, left: 0, n: 'b' }, { top: 10, left: 50, n: 'a2' }, { top: 12, left: 5, n: 'a1' }]).map((x) => x.n).join(','), 'a1,a2,b', 'ordre');
 
+// listes de choix
+const L = T.LireListes('; note\n[civilité]\nMonsieur\nMadame\n\n[menuiseries] (plusieurs)\nPVC\nbois\n[conseiller]\nConseiller ESSAI | 06.00.00.00.01 | essai@exemple.fr | H\n');
+egal(L.listes['civilité'].join('/'), 'Monsieur/Madame', 'listes lues');
+egal(L.multi.has('menuiseries') && !L.multi.has('civilité'), true, 'listes (plusieurs)');
+egal(L.multi.has('cheminée ou poêle'), true, 'liste cheminée ou poêle fournie');
+egal(T.JoinFr(['PVC', 'bois', 'aluminium']), 'PVC, bois et aluminium', 'et final');
+egal(T.TexteChoix('toiture refaite en', '2019') + '/' + T.TexteChoix('toiture refaite en', ''), 'toiture refaite en 2019/toiture refaite', 'année des travaux');
+egal(T.Filtrer(['-- Titre', 'maison de ville', 'villa', 'villa d’architecte', 'portion de villa'], 'villa').join('/'), 'villa/villa d’architecte/portion de villa/maison de ville', 'filtre (« ville » approchant, comme le VBA)');
+egal(T.Filtrer(['chauffage électrique', 'électrique'], 'electriqe').join('/'), 'électrique/chauffage électrique', 'filtre approchant');
+egal(T.AvecHabitudes(['a', 'b', 'c', 'd', 'e', 'f', 'g'], (o) => ({ c: 3, f: 5 })[o]).slice(0, 4).join('/'), '-- Vos choix habituels/f/c/-- Toute la liste', 'habitudes');
+egal(T.Conseiller(L.listes['conseiller'], 'conseiller essai').tel, '06.00.00.00.01', 'conseiller de la liste');
+
 console.log(`${n - ko}/${n} essais réussis`);
 process.exit(ko ? 1 : 0);

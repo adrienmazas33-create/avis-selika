@@ -30,6 +30,20 @@
   #saisie, #saisieLongue { width: 100%; padding: 9px 10px; font: inherit; font-size: 15px; border: 1px solid var(--vert);
           outline: 4px solid var(--pale); border-radius: 0; }
   #saisieLongue { min-height: 90px; resize: vertical; }
+  .choixN { text-align: right; color: var(--gris); font-size: 12px; margin: 4px 0 2px; }
+  #choix { list-style: none; margin: 0; padding: 0; border: 1px solid var(--filet); max-height: 46vh; overflow-y: auto; }
+  #choix li { display: flex; align-items: center; gap: 9px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+  #choix li:hover { background: var(--pale); }
+  #choix li.cur { background: var(--pale); box-shadow: inset 3px 0 0 var(--vert); }
+  #choix li.tit { font-size: 11px; font-weight: 700; color: var(--gris); text-transform: uppercase; letter-spacing: .04em;
+                  cursor: default; padding-top: 9px; background: none; box-shadow: none; }
+  #choix li .txt { flex: 1; }
+  #choix li .cb { width: 15px; height: 15px; border: 1.5px solid #9aa5a0; flex: none; background: #fff; }
+  #choix li.coche .cb { background: var(--vert); border-color: var(--vert);
+                        box-shadow: inset 0 0 0 2px #fff; }
+  #choix li.coche .txt { color: var(--vertf); font-weight: 600; }
+  #choix li .an { width: 58px; padding: 2px 4px; font: inherit; font-size: 13px; border: 1px solid var(--filet); }
+  .choixVide { color: var(--gris); font-size: 12px; padding: 6px 2px; }
   .case { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 13px; }
   .liste { list-style: none; margin: 0; padding: 0; }
   .liste li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 4px 22px; position: relative; font-size: 14px; }
@@ -88,8 +102,12 @@
     <div class="carte">
       <p class="aide" id="aide"></p>
       <div id="blocPhrase"><div class="titre">Dans l'avis</div><p class="phrase" id="phrase"></p></div>
-      <input id="saisie" autocomplete="off" list="propositions">
-      <datalist id="propositions"></datalist>
+      <input id="saisie" autocomplete="off" spellcheck="false">
+      <div id="blocChoix" hidden>
+        <div class="choixN" id="choixN"></div>
+        <ul id="choix"></ul>
+        <div class="choixVide" id="choixVide" hidden></div>
+      </div>
       <textarea id="saisieLongue" hidden></textarea>
       <label class="case" id="blocCase" hidden><input type="checkbox" id="caseV" checked><span id="caseTexte"></span></label>
     </div>

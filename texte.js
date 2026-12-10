@@ -221,7 +221,6 @@
     if (k === 'nom de la résidence') return 'Nom seul, sans guillemets (ex. : La Frégate). Les guillemets sont ajoutés. Pas de résidence : « Laisser vide ». Recopié partout.';
     if (k.startsWith('année de ')) return 'Année (ex. : 1994).';
     if (k.startsWith('autres')) return 'Texte libre (marques, années, détails…). « Laisser vide » le retire.';
-    if (CleListe(k)) return 'Tapez votre texte (les listes de choix arrivent à l’étape suivante du portage).';
     return '';
   }
 
@@ -420,12 +419,116 @@
     return c;
   }
 
+
+  // ---------- listes de choix (Listes.txt : ChargerListes, Proximite, AvecHabitudes) ----------
+  function LireListes(txt) {
+    const listes = {}, multi = new Set();
+    let cur = null;
+    for (let l of String(txt).replace(/^﻿/, '').split(/\r\n|\r|\n/)) {
+      l = l.replace(/\t/g, ' ').trim();
+      if (!l || l[0] === ';') continue;
+      if (l[0] === '[' && l.indexOf(']') > 0) {
+        const h = Cle(l.slice(1, l.indexOf(']')));
+        cur = listes[h] || (listes[h] = []);
+        if (/plusieurs/i.test(l.slice(l.indexOf(']')))) multi.add(h);
+      } else if (cur) cur.push(l);
+    }
+    // (Listes.txt d'avant le 08/11/2026 : la liste du nouveau modèle est fournie)
+    if (!listes['cheminée ou poêle']) {
+      listes['cheminée ou poêle'] = ['cheminée fonctionnelle', 'cheminée avec insert', 'cheminée à foyer ouvert', 'cheminée au gaz',
+        'cheminée suspendue', 'cheminée décorative', 'cheminée non fonctionnelle', 'poêle à granulés', 'poêle à bois'];
+      multi.add('cheminée ou poêle');
+    }
+    return { listes, multi };
+  }
+
+  const EstTitre = (o) => o.startsWith('--');
+  function SansDetail(o) { const i = o.indexOf('|'); return (i >= 0 ? o.slice(0, i) : o).trim(); }
+  function Affiche(o) { return EstTitre(o) ? o.slice(2).trim() : SansDetail(o); }
+  function JoinFr(a) { return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' et ' + a[a.length - 1]; }
+  // « toiture refaite en » + 2019 -> « toiture refaite en 2019 » ; sans année -> « toiture refaite »
+  function TexteChoix(o, annee) {
+    o = SansDetail(o);
+    if (!/ en$/.test(o)) return o;
+    return annee && String(annee).trim() ? o + ' ' + String(annee).trim() : o.slice(0, -3);
+  }
+  function AvecAnnee(o) { return / en$/.test(SansDetail(o)); }
+
+  function SansAccent(s) {
+    return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/’/g, "'");
+  }
+  function Ecart(a, b, maxi) {
+    if (Math.abs(a.length - b.length) > maxi) return maxi + 1;
+    const d = [];
+    for (let i = 0; i <= a.length; i++) { d[i] = [i]; }
+    for (let j = 0; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        const c = a[i - 1] === b[j - 1] ? 0 : 1;
+        let m = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) m = Math.min(m, d[i - 2][j - 2] + 1);
+        d[i][j] = m;
+      }
+    }
+    return d[a.length][b.length];
+  }
+  // 0 identique, 1 commence par, 2 un mot commence par, 3 contient, 4-5 approchant, 9 non
+  function Proximite(o, f) {
+    o = SansAccent(o); f = SansAccent(f);
+    if (o === f) return 0;
+    if (o.startsWith(f)) return 1;
+    if ((' ' + o.replace(/['-]/g, ' ')).indexOf(' ' + f) >= 0) return 2;
+    if (o.indexOf(f) >= 0) return 3;
+    if (f.length < 4) return 9;
+    const tol = f.length >= 7 ? 2 : 1;
+    for (let p = 0; p < o.length; p++) {
+      if (p > 0 && !/[ '-]/.test(o[p - 1])) continue;
+      for (let L = f.length - 1; L <= f.length + 1; L++) {
+        if (p + L > o.length && L !== f.length - 1) continue;
+        if (Ecart(o.substr(p, L), f, tol) <= tol) return p === 0 ? 4 : 5;
+      }
+    }
+    return 9;
+  }
+  // Choix montrés pour un texte tapé : les plus proches en premier, sans intertitres ni doublons
+  function Filtrer(opts, filtre) {
+    filtre = String(filtre || '').trim();
+    if (!filtre) return opts.slice();
+    const r = [], vus = new Set();
+    const sc = opts.map((o) => (EstTitre(o) ? 9 : Proximite(SansDetail(o), filtre)));
+    for (let rang = 0; rang <= 5; rang++) {
+      opts.forEach((o, i) => {
+        if (sc[i] !== rang || vus.has(o)) return;
+        vus.add(o); r.push(o);
+      });
+    }
+    return r;
+  }
+  // « Vos choix habituels » : les 5 plus pris (au moins 2 fois), en tête des listes de 7 choix et plus
+  function AvecHabitudes(opts, compte) {
+    if (!opts || opts.length < 7) return opts;
+    const h = opts.filter((o) => !EstTitre(o) && (compte(SansDetail(o)) || 0) >= 2)
+      .map((o, i) => ({ o, n: compte(SansDetail(o)), i }))
+      .sort((a, b) => b.n - a.n || a.i - b.i).slice(0, 5).map((x) => x.o);
+    if (!h.length) return opts;
+    return ['-- Vos choix habituels', ...h, ...(EstTitre(opts[0]) ? [] : ['-- Toute la liste']), ...opts];
+  }
+  // Conseiller de la liste : « Nom | téléphone | email | H ou F »
+  function Conseiller(opts, nom) {
+    for (const o of opts || []) {
+      const p = (o + '|||').split('|').map((x) => x.trim());
+      if (Cle(p[0]) === Cle(nom)) return { nom: p[0], tel: p[1], mail: p[2], sexe: p[3].toUpperCase() };
+    }
+    return null;
+  }
+
   const SEP_E = '␞', SEP_C = '␟';
 
   const T = { NBSP, Cle, ChercherChamp, Champs, Maj1, LibelleChamp, DebutPhrase, FinPhrase, CleListe, EstPartout, SansMajuscule,
     MEMOIRE, NOMS_MEMOIRE, NomClient, VoieMinuscule, Nombre, Calcul, Entier, DateFr, Aujourdhui, Formater, AideChamp,
     ValeurParDefaut, PhraseContexte, Appliquer, Connecteurs, PhraseDeListe, NettoyerParagraphe, RetirerPhrase, RetirerChamp,
-    OperationsPoser, Difference, Ordre, SEP_E, SEP_C };
+    OperationsPoser, Difference, Ordre, SEP_E, SEP_C,
+    LireListes, EstTitre, SansDetail, Affiche, JoinFr, TexteChoix, AvecAnnee, Proximite, Filtrer, AvecHabitudes, Conseiller };
   if (typeof module !== 'undefined' && module.exports) module.exports = T;
   else racine.Texte = T;
 })(this);

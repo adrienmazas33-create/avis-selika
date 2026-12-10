@@ -3,14 +3,36 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const T = window.Texte;
 
-// Données fictives : le dépôt est public. Les vrais conseillers viendront du SharePoint de l'agence (jalon 5).
-const CONSEILLERS = [
-  ['Conseiller ESSAI', '06.00.00.00.01', 'essai@exemple.fr'],
-  ['Conseillère TEST', '06.00.00.00.02', 'test@exemple.fr'],
-];
+// Listes de choix : listes.txt du complément (copie publique, conseillers fictifs) en attendant
+// celles de l'agence (SharePoint, jalon 5 : adresse à mettre dans localStorage « avisListesURL »).
+let LST = { listes: {}, multi: new Set() };
+async function chargerListes() {
+  const urls = [localStorage.getItem('avisListesURL'), 'listes.txt?t=' + Date.now()].filter(Boolean);
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      LST = T.LireListes(await r.text());
+      log(`Listes : ${Object.keys(LST.listes).length} (${u.split('?')[0]})`);
+      return;
+    } catch (e) { log(`Listes introuvables à ${u.split('?')[0]} : ${e.message}`, true); }
+  }
+}
+// Habitudes (les choix les plus pris remontent en tête), gardées sur ce poste
+function habitudes() { try { return JSON.parse(localStorage.getItem('avisHabitudes') || '{}'); } catch (e) { return {}; } }
+function noterHabitude(cl, v) {
+  const opts = LST.listes[cl];
+  if (!opts || E.essai) return;
+  const h = habitudes();
+  for (const o of opts) {
+    const x = T.SansDetail(o);
+    if (!T.EstTitre(o) && x && v.toLowerCase().indexOf(x.toLowerCase()) >= 0) h[cl + '|' + x] = (h[cl + '|' + x] || 0) + 1;
+  }
+  localStorage.setItem('avisHabitudes', JSON.stringify(h));
+}
 const TEXTE_TYPES = ['GeometricShape', 'TextBox', 'Placeholder', 'Callout', 'Freeform'];
 const VERT_CHAMP = '#2E7D57';   // texte des champs
 const MARQUE = '#E3F1E9';       // surlignage des champs
@@ -265,8 +287,10 @@ async function retirer(ctx, f, s, e, k) {
 async function consequences(ctx, k, v) {
   if (k === 'type de bien') await remplirPartout(ctx, 'villa ou maison', /villa/i.test(v) ? 'villa' : 'maison');
   if (k === 'conseiller') {
-    const c = CONSEILLERS.find((x) => T.Cle(x[0]) === T.Cle(v));
-    if (c) { await remplirPartout(ctx, 'téléphone du conseiller', c[1]); await remplirPartout(ctx, 'email du conseiller', c[2]); }
+    const c = T.Conseiller(LST.listes['conseiller'], v);
+    if (c && c.tel) await remplirPartout(ctx, 'téléphone du conseiller', c.tel);
+    if (c && c.mail) await remplirPartout(ctx, 'email du conseiller', c.mail);
+    if (c && c.sexe) await votreConseiller(ctx, c.sexe === 'F');
   }
   if (k === 'configuration' && /plain-pied/i.test(v)) await retirerPartout(ctx, 'niveau');
   if (k === 'type d’appartement') {
@@ -276,6 +300,19 @@ async function consequences(ctx, k, v) {
     await ctx.sync();
   }
   if (T.EstPartout(k)) await remplirPartout(ctx, k, v);
+}
+
+// « Votre conseiller » / « Votre conseillère » selon la liste (H ou F)
+async function votreConseiller(ctx, femme) {
+  const doc = await lireAvis(ctx);
+  for (const p of doc) for (const f of p.formes) {
+    if (!f.text || f.text.length >= 25) continue;
+    const i = f.text.indexOf('Votre conseill');
+    if (i < 0) continue;
+    const m = /^Votre conseill(ère|er)/.exec(f.text.slice(i));
+    const voulu = femme ? 'ère' : 'er';
+    if (m && m[1] !== voulu) await executer(ctx, f, [{ pos: i + 14, len: m[1].length, txt: voulu }]);
+  }
 }
 
 async function sansNiveaux(ctx) {
@@ -399,9 +436,7 @@ function afficherChamp(doc, c) {
   let v = T.ValeurParDefaut(c.k);
   if (E.precedente && E.precedente.act === 'ok' && E.precedente.v.trim()) v = E.precedente.v;
   champSaisie().value = v;
-  // propositions (conseillers fictifs en attendant les listes du SharePoint)
-  $('propositions').innerHTML = '';
-  if (c.k === 'conseiller') for (const x of CONSEILLERS) { const o = document.createElement('option'); o.value = x[0]; $('propositions').appendChild(o); }
+  preparerChoix(c.k, v);
   // date de l'échange : case « recontacté »
   const avecCase = c.k === 'date de l’échange';
   $('blocCase').hidden = !avecCase;
@@ -426,9 +461,106 @@ function afficherChamp(doc, c) {
   $('ensuite').textContent = 'Ensuite → ' + (ens ? T.LibelleChamp(ens.lab) : 'fin de l’avis');
 }
 
+const SANS_LISTE = new Set(['+ pièce', '+ annexe', 'niveau']);   // (pièces : jalon 4)
+
+// ---------- liste de choix sous la saisie (une ou plusieurs réponses) ----------
+const CH = { cl: '', opts: [], multi: false, montres: [], cur: -1, sel: new Map() };   // sel : choix coché -> année
+
+function preparerChoix(k, v) {
+  const cl = SANS_LISTE.has(k) ? '' : T.CleListe(k);
+  const base = cl && LST.listes[cl];
+  CH.cl = base ? cl : '';
+  CH.multi = !!base && LST.multi.has(cl);
+  const h = habitudes();
+  CH.opts = base ? T.AvecHabitudes(base, (x) => h[cl + '|' + x]) : [];
+  CH.sel = new Map(); CH.cur = -1;
+  // (réponse remise par « Précédent » : les choix qu'elle contient sont recochés)
+  if (CH.multi && v) for (const o of CH.opts) if (!T.EstTitre(o) && v.indexOf(T.TexteChoix(o, '')) >= 0 && !CH.sel.has(o)) CH.sel.set(o, '');
+  $('blocChoix').hidden = !base;
+  $('saisie').placeholder = base ? (CH.multi ? 'Cochez dans la liste, ou tapez votre texte' : 'Tapez pour chercher, ou votre texte') : '';
+  montrerChoix(CH.multi ? '' : '');
+}
+
+function montrerChoix(filtre) {
+  if (!CH.cl) return;
+  CH.montres = T.Filtrer(CH.opts, filtre);
+  const ul = $('choix');
+  ul.innerHTML = '';
+  CH.montres.forEach((o, i) => {
+    const li = document.createElement('li');
+    if (T.EstTitre(o)) { li.className = 'tit'; li.textContent = T.Affiche(o); ul.appendChild(li); return; }
+    if (CH.multi) {
+      const cb = document.createElement('span'); cb.className = 'cb'; li.appendChild(cb);
+      if (CH.sel.has(o)) li.classList.add('coche');
+    }
+    const t = document.createElement('span'); t.className = 'txt'; t.textContent = T.Affiche(o); li.appendChild(t);
+    if (CH.multi && T.AvecAnnee(o)) {
+      const an = document.createElement('input');
+      an.className = 'an'; an.placeholder = 'année'; an.inputMode = 'numeric'; an.maxLength = 4; an.value = CH.sel.get(o) || '';
+      an.onclick = (ev) => ev.stopPropagation();
+      an.oninput = () => { CH.sel.set(o, an.value); li.classList.add('coche'); majMulti(); };
+      li.appendChild(an);
+    }
+    li.onmousedown = (ev) => { if (ev.target.tagName !== 'INPUT') ev.preventDefault(); };   // (la saisie garde le focus)
+    li.onclick = () => choisir(i, true);
+    li.ondblclick = () => { if (!CH.multi) $('btnValider').click(); };
+    if (i === CH.cur) li.classList.add('cur');
+    ul.appendChild(li);
+  });
+  const nb = CH.opts.filter((o) => !T.EstTitre(o)).length, n = CH.montres.filter((o) => !T.EstTitre(o)).length;
+  $('choixN').textContent = filtre && filtre.trim() ? `${n} choix sur ${nb}` : `${nb} choix`;
+  $('choixVide').hidden = n > 0;
+  $('choixVide').textContent = `Aucun choix ne correspond. Entrée pour garder « ${(filtre || '').trim()} ».`;
+}
+
+// clic (ou flèches) sur un choix : une réponse -> le texte ; plusieurs -> coché / décoché
+function choisir(i, bascule) {
+  const o = CH.montres[i];
+  if (!o || T.EstTitre(o)) return;
+  CH.cur = i;
+  if (CH.multi) {
+    if (bascule) { if (CH.sel.has(o)) CH.sel.delete(o); else CH.sel.set(o, ''); }
+    majMulti();
+  } else {
+    $('saisie').value = T.SansDetail(o);
+  }
+  const li = $('choix').children[i];
+  [...$('choix').children].forEach((x, j) => x.classList.toggle('cur', j === i));
+  if (CH.multi) li.classList.toggle('coche', CH.sel.has(o));
+  li.scrollIntoView({ block: 'nearest' });
+}
+
+// plusieurs choix : le texte suit, dans l'ordre de la liste (« PVC, bois et aluminium »)
+function majMulti() {
+  const vus = new Set(), a = [];
+  for (const o of CH.opts) {
+    if (!CH.sel.has(o) || vus.has(T.SansDetail(o))) continue;
+    vus.add(T.SansDetail(o));
+    a.push(T.TexteChoix(o, CH.sel.get(o)));
+  }
+  $('saisie').value = T.JoinFr(a);
+}
+
+function deplacer(pas) {
+  if (!CH.cl || !CH.montres.length) return false;
+  let q = CH.cur;
+  do { q += pas; } while (q >= 0 && q < CH.montres.length && T.EstTitre(CH.montres[q]));
+  if (q < 0 || q >= CH.montres.length) return true;
+  if (CH.multi) {
+    CH.cur = q;
+    [...$('choix').children].forEach((x, j) => x.classList.toggle('cur', j === q));
+    $('choix').children[q].scrollIntoView({ block: 'nearest' });
+  } else choisir(q, false);
+  return true;
+}
+
 function aideDe(k) {
-  if (k === '+ pièce' || k === '+ annexe' || k === 'niveau') return 'La saisie guidée des pièces arrive à l’étape 4 du portage. Pour l’instant : « Passer », ou tapez le texte tel qu’il doit paraître.';
+  if (SANS_LISTE.has(k)) return 'La saisie guidée des pièces arrive à l’étape 4 du portage. Pour l’instant : « Passer », ou tapez le texte tel qu’il doit paraître.';
   if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone et son e-mail suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
+  const cl = T.CleListe(k);
+  if (cl && LST.listes[cl]) return LST.multi.has(cl)
+    ? 'Cochez un ou plusieurs choix. Vous pouvez compléter le texte avant de valider.'
+    : 'Choisissez dans la liste ou tapez votre texte. Vous pouvez le compléter avant de valider.';
   return T.AideChamp(k) || 'Tapez la réponse, puis Entrée.';
 }
 
@@ -494,6 +626,7 @@ async function repondre(act) {
       E.pos.saut = 0; E.sig = '';
       rappel = 'Paragraphe du rappel retiré (pas de recontact)';
     } else if (act === 'ok') {
+      if (CH.cl && v.trim()) noterHabitude(CH.cl, v);
       const x = await poser(ctx, f, s, e, c.k, v);
       rappel = x ? `${T.LibelleChamp(c.lab)} : ${x.replace(/ /g, ' ')}` : `${T.LibelleChamp(c.lab)} : laissé vide`;
     } else if (act === 'vide') {
@@ -592,10 +725,17 @@ Office.onReady(async (info) => {
   $('btnPasser').onclick = () => garde(() => repondre('passer'));
   $('btnPrecedent').onclick = () => garde(precedent);
   $('btnArreter').onclick = arreter;
-  $('saisie').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
+  $('saisie').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); }
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { if (deplacer(ev.key === 'ArrowDown' ? 1 : -1)) ev.preventDefault(); }
+    else if (ev.key === ' ' && ev.ctrlKey && CH.multi && CH.cur >= 0) { ev.preventDefault(); choisir(CH.cur, true); }
+  });
+  // une réponse : ce qui est tapé filtre la liste
+  $('saisie').addEventListener('input', () => { if (CH.cl && !CH.multi) { CH.cur = -1; montrerChoix($('saisie').value); } });
   $('saisieLongue').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('btnValider').click(); } });
   await garde(async () => {
     await diagnostic();
+    await chargerListes();
     const avis = await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'AVIS_SELIKA')) === '1');
     if (!avis) { vue('vAccueil'); return; }
     Office.context.document.settings.set('Office.AutoShowTaskpaneWithDocument', true);
@@ -607,13 +747,13 @@ Office.onReady(async (info) => {
 
 // ---------- essai automatique (fichier « Essai web… ») ----------
 const SCENARIO = {
-  'conseiller': [['ok', 'Conseiller ESSAI']],
+  'conseiller': [['liste', 'test']],
   'civilité': [['ok', 'Monsieur et Madame']],
   'nom du client': [['ok', 'jean et marie dupont-essai']],
   'adresse': [['ok', '15 Allée Stora']],
   'code postal et ville': [['ok', '33120 Arcachon']],
   'date de l’échange': [['ok', '']],
-  'type de bien': [['ok', 'villa']],
+  'type de bien': [['liste', 'arcachonn']],
   'nom de la villa': [['vide']],
   'année de construction': [['ok', '1995'], ['ok', '1996']],
   'constructeur': [['precedent'], ['ok', 'Maisons Essai']],
@@ -621,8 +761,9 @@ const SCENARIO = {
   'surface du terrain': [['ok', '850']],
   'configuration': [['ok', 'de plain-pied']],
   'niveau des prestations': [['ok', 'de bonne qualité']],
-  'menuiseries': [['ok', 'PVC']],
-  'vitrage': [['ok', 'double vitrage']],
+  'menuiseries': [['coche', ['PVC', 'aluminium']]],
+  'vitrage': [['liste', 'double']],
+  'travaux récents': [['coche', ['toiture refaite en', 'cuisine refaite en'], { 'toiture refaite en': '2019' }]],
   'volets': [['vide']],
   'chauffage': [['phrase']],
   'eau chaude': [['ok', 'ballon thermodynamique']],
@@ -633,6 +774,7 @@ const SCENARIO = {
 async function essaiAuto() {
   if (await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'ESSAI_FAIT')) !== '')) { log('Essai automatique déjà joué sur ce fichier.'); return; }
   log('Essai automatique : début.');
+  E.essai = true;
   const t0 = performance.now();
   const plan = JSON.parse(JSON.stringify(SCENARIO));
   for (let i = 0; i < 200 && E.champ; i++) {
@@ -644,6 +786,24 @@ async function essaiAuto() {
       continue;
     }
     if (r[0] === 'ok' && r[1]) champSaisie().value = r[1];
+    if (r[0] === 'liste') {
+      // comme à la main : on tape le début, la flèche prend le premier choix montré
+      $('saisie').value = r[1];
+      $('saisie').dispatchEvent(new Event('input'));
+      deplacer(1);
+      log(`Essai : liste « ${k} » (${$('choixN').textContent}) -> « ${$('saisie').value} »`);
+      r[0] = 'ok';
+    }
+    if (r[0] === 'coche') {
+      for (const nom of r[1]) {
+        const i = CH.montres.findIndex((o) => T.SansDetail(o) === nom);
+        if (i >= 0) choisir(i, true); else log(`Essai : choix « ${nom} » absent de la liste « ${k} »`, true);
+      }
+      for (const [nom, an] of Object.entries(r[2] || {})) { const o = CH.opts.find((x) => T.SansDetail(x) === nom); if (o) CH.sel.set(o, an); }
+      majMulti();
+      log(`Essai : cochés dans « ${k} » -> « ${$('saisie').value} »`);
+      r[0] = 'ok';
+    }
     await garde(() => repondre(r[0]));
   }
   await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('ESSAI_FAIT', new Date().toISOString()); await ctx.sync(); });

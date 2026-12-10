@@ -1,0 +1,556 @@
+; =====================================================================
+;  LISTES DE CHOIX DES AVIS DE VALEUR (maisons / villas et appartements)
+;
+;  - Entre crochets : le nom du champ, tel qu'il apparaît en vert dans le modèle.
+;    Ajoutez « (plusieurs) » après le crochet pour pouvoir cocher plusieurs choix.
+;  - Dessous : un choix par ligne, écrit exactement comme il doit apparaître dans le texte.
+;  - Une ligne qui commence par -- est un intertitre (non sélectionnable).
+;  - Une ligne qui commence par ; est ignorée.
+;  Enregistrez le fichier : les changements sont pris en compte au clic suivant.
+; =====================================================================
+
+[conseiller]
+; (conseillers fictifs : les vrais viennent des données de l’agence)
+Conseiller ESSAI | 06.00.00.00.01 | essai@exemple.fr | H
+Conseillère TEST | 06.00.00.00.02 | test@exemple.fr | F
+; Nom | téléphone | email | H ou F
+
+[civilité]
+Monsieur
+Madame
+Monsieur et Madame
+Madame et Monsieur
+Madame, Monsieur
+Mesdames
+Messieurs
+Indivision
+Succession
+
+[code postal et ville]
+33120  ARCACHON
+33260  LA TESTE DE BUCH
+33115  PYLA-SUR-MER
+33260  CAZAUX
+33470  GUJAN-MESTRAS
+33470  LE TEICH
+33380  BIGANOS
+33380  MIOS
+33980  AUDENGE
+33138  LANTON
+33510  ANDERNOS-LES-BAINS
+33740  ARÈS
+33950  LÈGE-CAP-FERRET
+33380  MARCHEPRIME
+
+[type de bien]
+villa
+maison
+villa arcachonnaise
+villa de style arcachonnais
+villa d’architecte
+maison de ville
+maison à ossature bois
+maison de pêcheur
+villa de plain-pied de style arcachonnais
+portion de villa
+
+[villa ou maison]
+villa
+maison
+
+[configuration]
+de plain-pied
+à étage
+sur deux niveaux
+sur trois niveaux
+sur sous-sol
+
+[niveau]
+Au rez-de-chaussée
+À l’entresol
+À l’étage
+Au premier étage
+Au deuxième étage
+Au rez-de-jardin
+Au sous-sol
+Sous les combles
+-- Appartement en duplex
+Au niveau inférieur
+Au niveau supérieur
+Au niveau intermédiaire
+
+; ---------- appartements ----------
+[type d’appartement]
+de type studio
+de type 1
+de type 2
+de type 3
+de type 4
+de type 5
+de type 6
+en duplex de type 2
+en duplex de type 3
+en duplex de type 4
+en duplex de type 5
+en triplex
+
+[étage]
+au rez-de-chaussée
+au rez-de-jardin
+au premier étage
+au deuxième étage
+au troisième étage
+au quatrième étage
+au cinquième étage
+au sixième étage
+au dernier étage
+en attique
+
+[immeuble]
+un immeuble de type résidence
+une résidence de standing
+une résidence récente
+une résidence avec piscine
+une résidence services
+un immeuble ancien
+un immeuble de centre-ville
+une villa divisée en appartements
+une villa arcachonnaise divisée en appartements
+
+[exposition]
+exposé nord
+exposé nord-est
+exposé est
+exposé sud-est
+exposé sud
+exposé sud-ouest
+exposé ouest
+exposé nord-ouest
+traversant est-ouest
+traversant nord-sud
+
+[vue]
+avec vue bassin
+avec vue mer
+avec vue sur le port
+avec vue sur la pinède
+avec vue sur jardin
+avec vue dégagée
+vue deuxième ligne bassin
+
+[équipements de la résidence] (plusieurs)
+ascenseur
+sans ascenseur
+gardien
+digicode
+interphone
+visiophone
+piscine commune
+espaces verts
+local à vélos
+parking sécurisé
+portail électrique
+
+[+ pièce]
+Entrée
+Hall d’entrée
+Séjour
+Salon
+Salle à manger
+Séjour avec cuisine ouverte
+Pièce de vie
+Cuisine
+Arrière-cuisine
+Cellier
+Buanderie
+Chambre
+Suite parentale
+Bureau
+Dressing
+Salle d’eau
+Salle de bains
+WC
+Dégagement
+Couloir
+Palier
+Placard
+Mezzanine
+Véranda
+Salle de jeux
+Lingerie
+Pièce principale
+Hall
+Rangement
+Penderie
+Chaufferie
+Coin cabine
+Boudoir
+Salon d’été
+Cage d’escalier
+Débarras
+
+[+ annexe]
+garage
+garage double
+abri voiture
+carport
+places de stationnement
+terrasse
+terrasse couverte
+balcon
+abri de jardin
+cabane
+atelier
+dépendance
+studio indépendant
+local technique
+chaufferie
+cave
+grenier
+cour
+jardin
+piscine
+pool house
+buanderie
+cellier
+débarras
+cabanon
+remise
+véranda
+-- Appartement
+loggia
+loggia fermée
+balcon filant
+jardin privatif
+parking aérien
+parking couvert
+place de parking n°
+box
+cellier
+cave n°
+local à vélos
+
+[niveau des prestations]
+luxueuses
+de très bon niveau
+de bon niveau
+d’assez bon niveau
+de niveau moyen
+anciennes, de qualité
+anciennes
+de mauvais niveau
+
+[menuiseries] (plusieurs)
+PVC
+aluminium
+bois
+bois-aluminium
+
+[vitrage]
+avec double vitrage
+avec simple vitrage
+avec double et simple vitrage
+avec survitrage
+avec triple vitrage
+
+[volets] (plusieurs)
+roulants électriques
+roulants manuels
+battants en bois
+battants en PVC
+battants en aluminium
+persiennes
+battants
+roulants électriques dans le séjour et manuels ailleurs
+
+[chauffage] (plusieurs)
+électrique
+au gaz
+au gaz par chaudière à condensation
+au gaz par chaudière
+électrique par convecteurs
+électrique par radiateurs à inertie
+par pompe à chaleur air / eau
+par pompe à chaleur air / air
+au fioul
+par plancher chauffant
+par radiateurs en fonte
+par poêle à bois
+par poêle à granulés
+par insert bois
+collectif
+individuel au gaz
+électrique récent
+par radiateurs électriques
+au sol
+par climatisation réversible
+
+[eau chaude]
+cumulus
+ballon thermodynamique
+production d’eau chaude par la chaudière
+chauffe-eau solaire
+chauffe-eau instantané au gaz
+
+[climatisation] (plusieurs)
+réversible
+gainable
+par splits
+dans les pièces de vie
+dans les chambres
+réversible récente
+
+[isolation] (plusieurs)
+des combles
+des murs par l’intérieur
+des murs par l’extérieur
+des planchers
+récente
+
+[sols] (plusieurs)
+carrelage
+carrelage imitation parquet
+parquet massif
+parquet contrecollé
+parquet flottant
+plancher pitchpin
+tomettes
+pierre
+béton ciré
+moquette
+sol vinyle
+carrelage imitation plancher
+plancher massif
+lino
+
+[cuisine] (plusieurs)
+équipée
+aménagée
+moderne
+haut de gamme
+ouverte sur le séjour
+indépendante
+ancienne
+à rafraîchir
+
+[type de pièces d’eau] (plusieurs)
+; Écrit en tête de phrase : « Salle de bains rénovée. » (plusieurs : « Salle d’eau et salle de bains récentes. »)
+salle d’eau
+salle de bains
+salle de bains avec baignoire et douche
+
+[pièces d’eau] (plusieurs)
+; (au singulier quand il n’y a qu’une salle d’eau ou de bains)
+modernes
+récentes
+rénovées
+en bon état
+anciennes
+à rafraîchir
+
+[cheminée ou poêle] (plusieurs)
+cheminée fonctionnelle
+cheminée avec insert
+cheminée à foyer ouvert
+cheminée au gaz
+cheminée suspendue
+cheminée décorative
+cheminée non fonctionnelle
+poêle à granulés
+poêle à bois
+poêle à granulés récent
+poêle à bois récent
+
+; (avis commencés avant le 08/11/2026)
+[cheminée]
+fonctionnelle
+avec insert
+au gaz
+suspendue
+à foyer ouvert
+décorative
+non fonctionnelle
+fonctionnelle à foyer ouvert
+fonctionnelle mais non conforme
+
+[piscine]
+au sel
+au chlore
+chauffée au sel
+chauffée au chlore
+à débordement
+avec volet roulant
+avec abri
+chauffée
+hors-sol
+
+[équipements] (plusieurs)
+puits foré
+arrosage automatique
+alarme
+caméras de surveillance
+portail électrique
+VMC
+panneaux solaires
+borne de recharge
+store banne électrique
+adoucisseur d’eau
+double compteur d’eau
+tout-à-l’égout
+fosse septique
+jardin paysagé
+jardin arboré
+pompe de relevage
+Velux électriques
+récupérateur d’eau de pluie
+
+[état général]
+état neuf
+excellent état général
+très bon état général
+bon état général
+assez bon état général
+état général moyen
+état d’usage
+mauvais état général
+
+[travaux récents] (plusieurs)
+; Un choix qui finit par « en » reçoit une case pour l'année des travaux.
+rénovation complète en
+toiture refaite en
+électricité refaite en
+cuisine refaite en
+salle de bains refaite en
+menuiseries changées en
+extension réalisée en
+tableau électrique refait en
+chaudière changée en
+couverture refaite en
+isolation des combles refaite en
+climatisation installée en
+pompe à chaleur installée en
+peintures refaites en
+
+[état d’un élément]
+état neuf
+très bon état
+bon état
+assez bon état
+état moyen
+mauvais état
+parfait état
+très mauvais état
+
+[peintures]
+intérieures et extérieures
+intérieures
+extérieures
+
+[points d’attention] (plusieurs)
+fissures
+traces d’humidité
+infiltrations
+électricité à mettre aux normes
+isolation insuffisante
+rafraîchissement à prévoir
+toiture à reprendre
+travaux de copropriété votés
+ravalement de façade à prévoir
+étanchéité des balcons à reprendre
+électricité ancienne
+électricité d’origine
+chaudière ancienne
+simple vitrage
+volets non fonctionnels
+
+[qualificatif du quartier] (plusieurs)
+résidentiel
+très résidentiel
+calme
+prisé
+recherché
+verdoyant
+typique
+
+[quartier]
+-- Arcachon
+de la Ville d’Hiver
+de la Ville d’Été
+de la Ville d’Automne
+de la Ville de Printemps
+des Abatilles
+du Moulleau
+de Pereire
+de l’Aiguillon
+du centre-ville d’Arcachon
+-- La Teste-de-Buch
+du centre-ville de La Teste
+du Port de La Teste
+du Port du Rocher
+des Miquelots
+du Golf
+des Prés salés
+-- Pyla-sur-Mer
+du Pyla
+du Haut-Pyla
+de Pilat-Plage
+de la Corniche
+-- Cazaux
+de Cazaux
+des abords du lac de Cazaux
+-- Gujan-Mestras
+de La Hume
+du centre de Gujan-Mestras
+de Larros
+de Meyran
+de La Mole
+de Gujan-Mestras
+-- Le Teich
+du Teich
+
+[à proximité] (plusieurs)
+des commerces
+des plages
+de la plage
+du Bassin
+de la gare
+des écoles
+du centre-ville
+du port
+de la forêt
+du golf
+du lac
+du marché
+de toutes commodités
+du port d’Arcachon
+de la plage d’Eyrac
+de la plage Pereire
+du parc Mauresque
+de la dune du Pilat
+des commodités
+du golf d’Arcachon
+
+[repère]
+des plages
+de la plage
+du port
+de la gare d’Arcachon
+de la gare de La Teste
+de la gare de la Hume
+des écoles
+des commerces
+du centre-ville
+du marché
+du lac de Cazaux
+du golf
+de la plage d’Eyrac
+du port d’Arcachon
+de la plage centrale
+des écoles / collège / lycée
+de la plage Pereire
+du parc Mauresque
+de la plage du Moulleau
+de la plage de l’Aiguillon
+de la dune du Pilat
+de la gare du Teich
+du petit port
