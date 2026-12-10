@@ -74,6 +74,19 @@
   .liste li.ici::before { background: #fff; border: 1.5px solid var(--vertf); width: 11px; height: 11px; left: 2px; top: 8px; }
   .liste li.reste { cursor: pointer; }
   .liste li.reste:hover { color: var(--vertf); text-decoration: underline; }
+  .principal.large { width: 100%; margin-top: 12px; }
+  .rel { list-style: none; margin: 0 0 8px; padding: 0; }
+  .rel li { padding: 5px 0; border-bottom: 1px solid var(--filet); font-size: 13px; line-height: 1.35; }
+  .rel li b { display: inline-block; min-width: 74px; color: var(--vertf); }
+  .rel li.va { cursor: pointer; }
+  .rel li.va:hover { background: #F3F8F5; }
+  .rel.revoir li { color: #8a4b00; }
+  .rel.revoir li::before { content: "! "; font-weight: 700; }
+  .aide.petit { font-size: 11px; }
+  .etapes { margin: 6px 0 10px; padding-left: 20px; font-size: 13px; line-height: 1.5; }
+  .nomPdf { display: flex; gap: 6px; align-items: center; }
+  .nomPdf input { flex: 1; font-size: 12px; padding: 6px; border: 1px solid var(--filet); min-width: 0; }
+  .nomPdf .secondaire { margin-top: 0; white-space: nowrap; }
   .liste li span.v { color: var(--gris); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
   footer { background: #fff; border-top: 1px solid var(--filet); padding: 10px 14px 8px; }
   .ligne { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -84,7 +97,8 @@
   .lien:hover { color: var(--vertf); text-decoration: underline; }
   .lien:disabled { color: #b9c0bd; cursor: default; text-decoration: none; }
   .arreter { color: var(--rouge); }
-  .ensuite { color: var(--gris); font-size: 12px; margin-top: 4px; }
+  .ensuite { color: var(--gris); font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #btnRelireP { font-size: 12px; white-space: nowrap; }
   .tuile { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--filet); border-left: 5px solid var(--vert);
            padding: 14px; margin-bottom: 10px; font-size: 16px; font-weight: 700; color: var(--vertf); }
   .tuile small { display: block; font-weight: 400; color: var(--gris); font-size: 12px; }
@@ -165,6 +179,31 @@
     <div class="carte">
       <p id="finTexte"></p>
       <ul class="liste" id="finListe"></ul>
+      <button class="principal large" id="btnRelire">Relire avant l’envoi ›</button>
+    </div>
+  </section>
+
+  <!-- relecture avant envoi, puis PDF -->
+  <section id="vRelecture" hidden>
+    <div class="carte">
+      <p class="aide" id="relContexte"></p>
+      <ul class="rel" id="relInfos"></ul>
+      <div id="blocRevoir" hidden>
+        <div class="titre">À revoir</div>
+        <ul class="rel revoir" id="relRevoir"></ul>
+      </div>
+      <p class="aide petit">Cliquez sur une ligne pour aller la voir dans l’avis ; corrigez-la directement, puis « Relire à nouveau ».</p>
+      <div class="ligne">
+        <button class="lien" id="btnRelRetour">‹ Retour</button>
+        <button class="lien" id="btnRelire2">Relire à nouveau</button>
+      </div>
+      <button class="principal large" id="btnPdf">Tout est bon : créer le PDF ›</button>
+    </div>
+    <div class="carte" id="blocPdf" hidden>
+      <div class="titre">Créer le PDF</div>
+      <ol class="etapes" id="pdfEtapes"></ol>
+      <div class="nomPdf"><input id="nomPdf" readonly><button class="secondaire" id="btnCopierNom">Copier le nom</button></div>
+      <p class="aide petit" id="pdfNote"></p>
     </div>
   </section>
 
@@ -180,14 +219,14 @@
     <span><button class="lien" id="btnVide">Laisser vide</button> · <button class="lien" id="btnPhrase">Retirer la phrase</button> · <button class="lien" id="btnPasser">Passer</button></span>
     <button class="lien arreter" id="btnArreter">Arrêter</button>
   </div>
-  <div class="ensuite" id="ensuite"></div>
+  <div class="ligne"><div class="ensuite" id="ensuite"></div><button class="lien" id="btnRelireP">Relire l’avis</button></div>
 </footer>
 
 <script>
   // charge toujours la dernière version du code (le cache de PowerPoint Mac garde sinon l'ancienne), dans l'ordre
   (function () {
     var t = Date.now();
-    var liste = ['vendor/msal-browser-4.30.0.min.js', 'agence.js?t=' + t, 'texte.js?t=' + t, 'adresse.js?t=' + t, 'pieces.js?t=' + t, 'taskpane.js?t=' + t];
+    var liste = ['vendor/msal-browser-4.30.0.min.js', 'agence.js?t=' + t, 'texte.js?t=' + t, 'adresse.js?t=' + t, 'pieces.js?t=' + t, 'relecture.js?t=' + t, 'taskpane.js?t=' + t];
     (function suivant(i) {
       if (i >= liste.length) return;
       var x = document.createElement('script');

@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -86,7 +86,7 @@ function aideCopro(k) {
   return '';
 }
 async function lireTags(ctx) {
-  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO', 'CONFIG', 'SH', 'PHOTO'];
+  const noms = [...new Set(['TYPE', 'PHOTO'].concat(T.NOMS_MEMOIRE))];
   const it = noms.map((n) => { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); return t; });
   await ctx.sync();
   E.tags = {};
@@ -496,7 +496,7 @@ async function restaurer(ctx, snap) {
 
 // ---------- le pas à pas ----------
 function vue(nom) {
-  for (const v of ['vAccueil', 'vChamp', 'vFin']) $(v).hidden = v !== nom;
+  for (const v of ['vAccueil', 'vChamp', 'vFin', 'vRelecture']) $(v).hidden = v !== nom;
   $('pied').hidden = nom !== 'vChamp';
   $('hPct').hidden = nom === 'vAccueil';
 }
@@ -1143,7 +1143,7 @@ function afficherFin(doc) {
   $('barre').style.width = rest.length ? '90%' : '100%';
   $('finTexte').textContent = rest.length
     ? `Tous les champs ont été parcourus, sauf ${rest.length === 1 ? 'un champ passé' : rest.length + ' champs passés'}. Cliquez sur un champ pour le remplir maintenant.`
-    : 'Tous les champs ont été parcourus. Relisez l’avis (la relecture guidée et le PDF arrivent aux étapes suivantes du portage).';
+    : 'Tous les champs ont été parcourus. Relisez l’avis avant de créer le PDF.';
   const ul = $('finListe');
   ul.innerHTML = '';
   for (const r of rest.slice(0, 60)) {
@@ -1152,6 +1152,82 @@ function afficherFin(doc) {
     ul.appendChild(li);
   }
   log(`Fin du parcours : ${rest.length} champ(s) restant(s).`);
+}
+
+// ---------- relecture avant envoi, puis PDF (Relecture et Terminer du VBA) ----------
+const RL = window.Relecture;
+let REL = null;
+async function relire() {
+  message('');
+  await PowerPoint.run(async (ctx) => {
+    const doc = await lireAvis(ctx);
+    await lireTags(ctx);
+    const textes = doc.flatMap((p) => p.formes.filter((f) => f.text).map((f) => ({ page: p.n, text: f.text, cle: f.cle })));
+    const restants = champsRestants(doc).map((r) => ({ lab: T.LibelleChamp(r.lab), page: r.page.n, cle: r.forme.cle, r }));
+    const photo = doc.flatMap((p) => p.formes).find((f) => f.name === NOM_PHOTO);
+    REL = RL.Relecture(textes, E.tags, restants, !!photo, P.NiveauxAttendus(E.tags.CONFIG));
+    for (const x of REL.revoir) {
+      if (x.champ) x.r = restants[0].r;
+      if (x.photo && photo) x.cle = photo.cle;
+    }
+    REL.restants = restants.length;
+  });
+  vue('vRelecture');
+  $('hPage').textContent = 'Votre avis de valeur';
+  $('hTitre').textContent = 'Relecture avant envoi';
+  $('blocPdf').hidden = true;
+  $('relContexte').textContent = REL.revoir.length ? 'Vérifiez les informations clés. Quelques points sont à revoir (en bas).' : 'Vérifiez les informations clés. Tout est rempli.';
+  const remplir = (ul, items, f) => {
+    ul.innerHTML = '';
+    for (const x of items) {
+      const li = document.createElement('li');
+      f(li, x);
+      if (x.cle || x.r) { li.className = 'va'; li.onclick = () => garde(() => (x.r ? aller(x.r) : allerForme(x.cle))); li.title = x.page ? 'Page ' + x.page : ''; }
+      ul.appendChild(li);
+    }
+  };
+  remplir($('relInfos'), REL.infos, (li, x) => { const b = document.createElement('b'); b.textContent = x.titre; li.append(b, ' ' + x.v); });
+  remplir($('relRevoir'), REL.revoir, (li, x) => { li.textContent = x.t; });
+  $('blocRevoir').hidden = !REL.revoir.length;
+  $('btnPdf').textContent = REL.revoir.length ? 'Créer le PDF quand même ›' : 'Tout est bon : créer le PDF ›';
+  log(`Relecture : ${REL.revoir.length} point(s) à revoir.`);
+}
+async function allerForme(cle) {
+  const [sid, shid] = cle.split('/');
+  await PowerPoint.run(async (ctx) => {
+    ctx.presentation.setSelectedSlides([sid]);
+    await ctx.sync();
+    try { ctx.presentation.slides.getItem(sid).setSelectedShapes([shid]); await ctx.sync(); } catch (e) { /* (la diapo suffit) */ }
+  });
+}
+function plateforme() {
+  const p = (Office.context.diagnostics && Office.context.diagnostics.platform) || '';
+  return /mac/i.test(p) ? 'mac' : /online|web/i.test(p) ? 'web' : 'pc';
+}
+function preparerPdf() {
+  const nom = RL.NomPdf(E.tags);
+  $('nomPdf').value = nom;
+  const pl = plateforme();
+  const etapes = pl === 'mac'
+    ? ['Enregistrez l’avis (⌘ S).', 'Menu Fichier › Exporter…', 'Format de fichier : PDF ; collez le nom ci-dessous dans « Exporter sous », puis Exporter.']
+    : pl === 'web'
+      ? ['Fichier › Créer une copie › Télécharger au format PDF (ou Fichier › Exporter › PDF).', 'Renommez le PDF téléchargé avec le nom ci-dessous.']
+      : ['Enregistrez l’avis (Ctrl + S).', 'Fichier › Exporter › Créer un document PDF/XPS.', 'Collez le nom ci-dessous comme nom de fichier, puis Publier.'];
+  const ol = $('pdfEtapes'); ol.innerHTML = '';
+  for (const e of etapes) { const li = document.createElement('li'); li.textContent = e; ol.appendChild(li); }
+  $('pdfNote').textContent = (REL && REL.restants ? 'Attention : il reste des champs entre crochets, ils apparaîtront dans le PDF. ' : '') +
+    'Le PDF se range à côté de l’avis ; vous pourrez encore corriger l’avis et refaire le PDF.';
+  $('blocPdf').hidden = false;
+  $('blocPdf').scrollIntoView({ behavior: 'smooth' });
+  log('PDF : ' + nom);
+}
+async function copierNom() {
+  const i = $('nomPdf');
+  let ok = false;
+  try { await navigator.clipboard.writeText(i.value); ok = true; } catch (e) { /* (presse-papiers refusé : copie classique) */ }
+  if (!ok) { i.focus(); i.select(); try { ok = document.execCommand('copy'); } catch (e) { ok = false; } }
+  $('btnCopierNom').textContent = ok ? 'Copié ✓' : 'Sélectionné : ⌘C / Ctrl+C';
+  setTimeout(() => { $('btnCopierNom').textContent = 'Copier le nom'; }, 2500);
 }
 
 async function aller(r) {
@@ -1307,6 +1383,13 @@ Office.onReady(async (info) => {
   $('btnArreter').onclick = arreter;
   $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
   $('btnConnexion').onclick = () => garde(boutonConnexion);
+  $('btnRelire').onclick = () => garde(relire);
+  $('btnRelire2').onclick = () => garde(relire);
+  $('btnRelireP').onclick = () => garde(relire);
+  // retour : au champ en cours (relecture ouverte en route), sinon à l'écran de fin
+  $('btnRelRetour').onclick = () => garde(async () => { if (E.champ) { E.pile.pop(); await suivant(); } else await PowerPoint.run(async (ctx) => afficherFin(await lireAvis(ctx))); });
+  $('btnPdf').onclick = preparerPdf;
+  $('btnCopierNom').onclick = copierNom;
   $('fichierPhoto').onchange = (ev) => photoChoisie(ev.target.files && ev.target.files[0]);
   $('btnFinPieces').onclick = () => garde(() => actionPieces('fin'));
   for (const id of ['surfH', 'surfA']) $(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
@@ -1452,6 +1535,12 @@ async function essaiAuto() {
       r[0] = 'ok';
     }
     await garde(() => repondre(r[0]));
+  }
+  await garde(relire);
+  if (REL) {
+    for (const x of REL.infos) log(`Relecture : ${x.titre} = ${x.v} (p. ${x.page})`);
+    for (const x of REL.revoir) log(`Relecture : à revoir = ${x.t} (p. ${x.page})`);
+    preparerPdf();
   }
   await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('ESSAI_FAIT', new Date().toISOString()); await ctx.sync(); });
   log(`Essai automatique : fin (${Math.round((performance.now() - t0) / 1000)} s).`);

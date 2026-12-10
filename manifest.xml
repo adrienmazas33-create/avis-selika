@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
            xsi:type="TaskPaneApp">
   <Id>6f4b2c1e-8a3d-4e7b-9c51-2d0a7e3f5b18</Id>
-  <Version>0.3.0.0</Version>
+  <Version>1.0.0.0</Version>
   <ProviderName>Sélika Immobilier</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="Avis Sélika"/>
@@ -21,4 +22,64 @@
     <SourceLocation DefaultValue="https://adrienmazas33-create.github.io/avis-selika/taskpane.html?v=3"/>
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
+  <!-- bouton « Avis de valeur » dans l'onglet Accueil (déploiement par l'administrateur Microsoft 365) -->
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Presentation">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="Titre"/>
+            <Description resid="Aide"/>
+            <LearnMoreUrl resid="Page"/>
+          </GetStarted>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="AvisSelika.Groupe">
+                <Label resid="Titre"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icone16"/>
+                  <bt:Image size="32" resid="Icone32"/>
+                  <bt:Image size="80" resid="Icone80"/>
+                </Icon>
+                <Control xsi:type="Button" id="AvisSelika.Ouvrir">
+                  <Label resid="Bouton"/>
+                  <Supertip>
+                    <Title resid="Bouton"/>
+                    <Description resid="Aide"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icone16"/>
+                    <bt:Image size="32" resid="Icone32"/>
+                    <bt:Image size="80" resid="Icone80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AvisSelika</TaskpaneId>
+                    <SourceLocation resid="Panneau"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icone16" DefaultValue="https://adrienmazas33-create.github.io/avis-selika/icone-16.png"/>
+        <bt:Image id="Icone32" DefaultValue="https://adrienmazas33-create.github.io/avis-selika/icone-32.png"/>
+        <bt:Image id="Icone80" DefaultValue="https://adrienmazas33-create.github.io/avis-selika/icone-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Panneau" DefaultValue="https://adrienmazas33-create.github.io/avis-selika/taskpane.html?v=3"/>
+        <bt:Url id="Page" DefaultValue="https://adrienmazas33-create.github.io/avis-selika/taskpane.html"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Titre" DefaultValue="Avis Sélika"/>
+        <bt:String id="Bouton" DefaultValue="Avis de valeur"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Aide" DefaultValue="Créer ou remplir un avis de valeur Sélika, champ par champ."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
 </OfficeApp>
