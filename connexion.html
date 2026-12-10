@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Connexion — Avis Sélika</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<script src="vendor/msal-browser-4.30.0.min.js"></script>
+<script src="agence.js"></script>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; color: #1f2a24; margin: 32px; }
+  h1 { font-size: 18px; color: #2E7D57; }
+  p { font-size: 14px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Avis Sélika</h1>
+<p id="m">Connexion au compte Microsoft de l’agence…</p>
+<script>
+// Fenêtre de connexion (ouverte par le panneau) : connexion par redirection, puis jeton renvoyé au panneau.
+Office.onReady(async () => {
+  const C = window.Agence.CONFIG;
+  const envoyer = (x) => {
+    try { Office.context.ui.messageParent(JSON.stringify(x)); }
+    catch (e) { document.getElementById('m').textContent = 'Fermez cette fenêtre et réessayez depuis le panneau.'; }
+  };
+  const pca = new msal.PublicClientApplication({
+    auth: { clientId: C.client, authority: C.autorite, redirectUri: location.href.split(/[?#]/)[0] },
+    cache: { cacheLocation: 'localStorage' },
+  });
+  try {
+    await pca.initialize();
+    let r = await pca.handleRedirectPromise();
+    if (!r) {
+      const c = pca.getAllAccounts()[0];
+      if (c) { try { r = await pca.acquireTokenSilent({ scopes: C.portees, account: c }); } catch (e) { r = null; } }
+    }
+    if (r) {
+      document.getElementById('m').textContent = 'Connecté : ' + (r.account ? r.account.username : '') ;
+      envoyer({ accessToken: r.accessToken, expiresOn: r.expiresOn, compte: r.account ? r.account.username : '' });
+      return;
+    }
+    await pca.loginRedirect({ scopes: C.portees, prompt: 'select_account' });
+  } catch (e) {
+    document.getElementById('m').textContent = 'Connexion impossible : ' + (e.errorCode || e.message);
+    envoyer({ erreur: e.errorCode || e.message });
+  }
+});
+</script>
+</body>
+</html>

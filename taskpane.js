@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -11,7 +11,16 @@ const T = window.Texte;
 // Listes de choix : listes.txt du complément (copie publique, conseillers fictifs) en attendant
 // celles de l'agence (SharePoint, jalon 5 : adresse à mettre dans localStorage « avisListesURL »).
 let LST = { listes: {}, multi: new Set() };
+// Données de l'agence (SharePoint), si la connexion est faite ; null sinon
+const AG = () => (window.Agence && window.msal ? window.Agence : null);
+async function texteAgence(nom) {
+  const ag = AG();
+  if (!ag || !ag.connecte()) return null;
+  try { return await ag.texte(nom); } catch (e) { log(`${nom} (agence) : ${e.message}`, true); return null; }
+}
 async function chargerListes() {
+  const t = await texteAgence('Listes.txt');
+  if (t) { LST = T.LireListes(t); log(`Listes : ${Object.keys(LST.listes).length} (SharePoint de l’agence)`); return; }
   const urls = [localStorage.getItem('avisListesURL'), 'listes.txt?t=' + Date.now()].filter(Boolean);
   for (const u of urls) {
     try {
@@ -27,6 +36,8 @@ async function chargerListes() {
 // (localStorage « avisRegistreURL », SharePoint au jalon 5) ou, en essai local, dans prive/coproprietes.txt.
 let REG = null;
 async function chargerRegistre() {
+  const t = await texteAgence('Coproprietes du Bassin.txt');
+  if (t) { REG = A.LireRegistre(t); log(`Registre des copropriétés : ${REG.lignes.length} lignes (SharePoint de l’agence)`); return; }
   const urls = [localStorage.getItem('avisRegistreURL'), 'prive/coproprietes.txt?t=' + Date.now()].filter(Boolean);
   for (const u of urls) {
     try {
@@ -876,6 +887,13 @@ async function repondrePhoto(act) {
 // (dossier fictif du dépôt en attendant le SharePoint de l'agence : localStorage « avisConseillersURL »)
 function dossierConseillers() { return localStorage.getItem('avisConseillersURL') || 'conseillers/'; }
 async function fichierConseiller(nom, suffixe) {
+  const ag = AG();
+  if (ag && ag.connecte()) {
+    for (const x of ['.png', '.jpg', '.jpeg']) {
+      try { const b = await ag.image(`Conseillers/${nom}${suffixe}${x}`); if (b) return b; } catch (e) { log(`Image du conseiller (agence) : ${e.message}`, true); }
+    }
+    return null;
+  }
   for (const x of ['.png', '.jpg', '.jpeg']) {
     try {
       const r = await fetch(dossierConseillers() + encodeURIComponent(nom + suffixe + x), { cache: 'no-cache' });
@@ -1068,12 +1086,33 @@ async function rafraichirPieces() {
   });
 }
 
+// ---------- connexion à l'agence ----------
+async function connexionAgence(interactif) {
+  const ag = AG();
+  if (!ag) { log('Connexion à l’agence : module absent (hors ligne ?)', true); majBandeau(); return false; }
+  ag.journal((m) => log(m));
+  const ok = !!(await ag.connecter(interactif));
+  majBandeau();
+  return ok;
+}
+function majBandeau() {
+  const ag = AG();
+  $('bandeauAgence').hidden = !!(ag && ag.connecte());
+}
+async function boutonConnexion() {
+  if (!(await connexionAgence(true))) { message('Connexion à l’agence impossible : voir le journal.'); return; }
+  await chargerListes();
+  await chargerRegistre();
+  message('Connecté à l’agence (' + AG().compte() + ') : listes, conseillers et registre à jour.');
+  if (E.champ) preparerChoix(E.champ.k, $('saisie').value);
+}
+
 function aideDe(k) {
   if (k === 'photo de la façade') return 'Choisissez la photo de la façade (JPEG ou PNG ; une photo iPhone HEIC peut ne pas s’ouvrir) : elle est recadrée pour remplir le cadre de la première page. « Laisser vide » garde le cadre sans photo.';
   if (k === '+ annexe') return 'Choisissez l’annexe (ou tapez-la), sa surface si besoin, puis Entrée. « Terminer les annexes » quand la liste est complète.';
   if (k === '+ pièce') return 'Tapez la pièce et sa surface d’un trait (« chambre 12,5 ») puis Entrée, ou choisissez-la dans la liste. '
     + (/plain-pied/i.test(E.tags.CONFIG) ? '' : '« Niveau suivant » pour l’étage, ') + '« Terminer les pièces » quand tout est saisi.';
-  if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone, son e-mail, sa photo et sa signature suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
+  if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone, son e-mail, sa photo et sa signature suivent tout seuls.' + (AG() && AG().connecte() ? '' : ' (Conseillers fictifs : connectez-vous à l’agence pour les vrais.)');
   if (k === 'adresse') return E.tags.TYPE === 'appartement'
     ? 'Numéro et rue (ex. : 12 allée des Pins), ou le nom de la résidence. Cliquez une proposition : le code postal et la ville suivent tout seuls.'
     : 'Numéro et rue (ex. : 12 allée des Pins). Cliquez une adresse proposée : le code postal et la ville suivent tout seuls.';
@@ -1267,6 +1306,7 @@ Office.onReady(async (info) => {
   $('btnPrecedent').onclick = () => garde(precedent);
   $('btnArreter').onclick = arreter;
   $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
+  $('btnConnexion').onclick = () => garde(boutonConnexion);
   $('fichierPhoto').onchange = (ev) => photoChoisie(ev.target.files && ev.target.files[0]);
   $('btnFinPieces').onclick = () => garde(() => actionPieces('fin'));
   for (const id of ['surfH', 'surfA']) $(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
@@ -1294,6 +1334,8 @@ Office.onReady(async (info) => {
   $('saisieLongue').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('btnValider').click(); } });
   await garde(async () => {
     await diagnostic();
+    // (essai automatique : données fictives du dépôt, jamais celles de l'agence)
+    if (!/Essai web/i.test(decodeURIComponent(Office.context.document.url || ''))) await connexionAgence(false); else majBandeau();
     await chargerListes();
     await chargerRegistre();
     const avis = await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'AVIS_SELIKA')) === '1');
