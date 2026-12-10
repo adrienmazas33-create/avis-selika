@@ -3,75 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Avis Sélika (prototype)</title>
+<title>Avis Sélika</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 <style>
-  :root { --vert: #00906F; --vertf: #006F59; --jaune: #F9E700; --pale: #EBF5EC; --encre: #222; }
+  :root { --vert: #00906F; --vertf: #00785C; --jaune: #F9E700; --pale: #EBF5EC; --fond: #F3F5F4; --encre: #1f2523;
+          --gris: #6b7571; --filet: #dfe6e3; --rouge: #D40039; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.4 -apple-system, "Segoe UI", Aptos, sans-serif; color: var(--encre); background: #fff; }
-  header { background: var(--vert); color: #fff; padding: 12px 14px; border-bottom: 3px solid var(--jaune); }
-  header h1 { margin: 0; font-size: 17px; }
-  header p { margin: 2px 0 0; font-size: 11px; opacity: .85; }
-  section { padding: 12px 14px; border-bottom: 1px solid #e3ece7; }
-  h2 { margin: 0 0 8px; font-size: 13px; color: var(--vertf); text-transform: uppercase; letter-spacing: .04em; }
-  label { display: block; font-size: 12px; color: #555; margin: 6px 0 2px; }
-  input, select { width: 100%; padding: 7px 8px; font: inherit; border: 1px solid #c9d8d1; border-radius: 6px; }
-  button { margin-top: 10px; width: 100%; padding: 9px; font: inherit; font-weight: 600; color: #fff;
-           background: var(--vert); border: 0; border-bottom: 3px solid var(--jaune); border-radius: 6px; cursor: pointer; }
-  button.leger { background: #fff; color: var(--vertf); border: 1px solid #c9d8d1; font-weight: 500; }
-  #propositions { list-style: none; margin: 2px 0 0; padding: 0; border-radius: 6px; overflow: hidden; }
-  #propositions li { padding: 6px 8px; background: var(--pale); border-bottom: 1px solid #fff; cursor: pointer; font-size: 13px; }
-  #propositions li:hover { background: #d8ecdc; }
-  #restants { font-size: 12px; color: #2E7D57; word-break: break-word; }
-  #journal { list-style: none; padding: 0; margin: 0; font-size: 12px; }
-  #journal li { padding: 4px 0; border-bottom: 1px dotted #ddd; }
-  #journal li.ok { color: #1d6b3a; } #journal li.err { color: #b8325f; }
-  body.occupe { cursor: progress; } body.occupe button { opacity: .6; pointer-events: none; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.4 -apple-system, "Segoe UI", Aptos, sans-serif; color: var(--encre); background: var(--fond);
+         display: flex; flex-direction: column; }
+  header { background: var(--vertf); color: #fff; padding: 12px 16px 10px; border-bottom: 4px solid #0b5e49; position: relative; }
+  header .page { font-size: 12px; opacity: .85; }
+  header h1 { margin: 2px 0 0; font-size: 21px; line-height: 1.2; font-weight: 700; padding-right: 78px; }
+  header .pct { position: absolute; right: 30px; top: 12px; text-align: right; }
+  header .pct b { display: block; color: var(--jaune); font-size: 20px; }
+  header .pct span { font-size: 11px; opacity: .85; }
+  #barre { position: absolute; left: 0; bottom: -4px; height: 4px; background: var(--jaune); width: 0; transition: width .3s; }
+  main { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .rappel { color: var(--gris); font-size: 13px; margin: 0 4px 8px; min-height: 18px; }
+  .rappel::before { content: "✓ "; color: var(--vert); }
+  .rappel:empty::before { content: ""; }
+  .carte { background: #fff; border: 1px solid var(--filet); padding: 12px 14px; margin-bottom: 10px; }
+  .aide { color: var(--gris); font-size: 13px; margin: 0 0 8px; }
+  .titre { font-size: 11px; font-weight: 700; color: var(--gris); text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 4px; }
+  .phrase { font-family: Georgia, serif; font-size: 15px; margin: 0 0 10px; }
+  #saisie, #saisieLongue { width: 100%; padding: 9px 10px; font: inherit; font-size: 15px; border: 1px solid var(--vert);
+          outline: 4px solid var(--pale); border-radius: 0; }
+  #saisieLongue { min-height: 90px; resize: vertical; }
+  .case { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 13px; }
+  .liste { list-style: none; margin: 0; padding: 0; }
+  .liste li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 4px 22px; position: relative; font-size: 14px; }
+  .liste li::before { content: ""; position: absolute; left: 4px; top: 10px; width: 7px; height: 7px; background: #c5ccc9; }
+  .liste li.fait { color: var(--gris); }
+  .liste li.fait::before { background: var(--vert); width: 11px; height: 11px; left: 2px; top: 8px; }
+  .liste li.ici { color: var(--vertf); font-weight: 700; }
+  .liste li.ici::before { background: #fff; border: 1.5px solid var(--vertf); width: 11px; height: 11px; left: 2px; top: 8px; }
+  .liste li.reste { cursor: pointer; }
+  .liste li.reste:hover { color: var(--vertf); text-decoration: underline; }
+  .liste li span.v { color: var(--gris); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+  footer { background: #fff; border-top: 1px solid var(--filet); padding: 10px 14px 8px; }
+  .ligne { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  button { font: inherit; cursor: pointer; }
+  .principal { background: var(--vertf); color: #fff; border: 0; border-bottom: 4px solid var(--jaune); padding: 10px 18px;
+               font-weight: 700; font-size: 15px; min-width: 52%; }
+  .lien { background: none; border: 0; color: var(--encre); padding: 6px 2px; font-size: 13px; }
+  .lien:hover { color: var(--vertf); text-decoration: underline; }
+  .lien:disabled { color: #b9c0bd; cursor: default; text-decoration: none; }
+  .arreter { color: var(--rouge); }
+  .ensuite { color: var(--gris); font-size: 12px; margin-top: 4px; }
+  .tuile { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--filet); border-left: 5px solid var(--vert);
+           padding: 14px; margin-bottom: 10px; font-size: 16px; font-weight: 700; color: var(--vertf); }
+  .tuile small { display: block; font-weight: 400; color: var(--gris); font-size: 12px; }
+  .tuile:hover { background: var(--pale); }
+  #message { color: var(--rouge); font-size: 13px; margin: 0 4px 8px; }
+  #journal { list-style: none; padding: 0; margin: 0; font-size: 11px; color: var(--gris); max-height: 180px; overflow-y: auto; }
+  #journal li.err { color: var(--rouge); }
+  details { margin-top: 10px; font-size: 12px; color: var(--gris); }
+  [hidden] { display: none !important; }
+  body.occupe { cursor: progress; } body.occupe button { pointer-events: none; opacity: .7; }
 </style>
 </head>
 <body>
-<header><h1>Avis de valeur</h1><p id="etat">Chargement…</p></header>
+<header>
+  <div class="page" id="hPage">Sélika Immobilier</div>
+  <h1 id="hTitre">Avis de valeur</h1>
+  <div class="pct" id="hPct" hidden><b id="hPctN">0 %</b><span id="hRestants"></span></div>
+  <div id="barre"></div>
+</header>
 
-<section>
-  <h2>1 · Client</h2>
-  <label for="civilite">Civilité</label>
-  <select id="civilite"><option></option><option>Monsieur</option><option>Madame</option><option>Monsieur et Madame</option></select>
-  <label for="nom">Nom du client</label>
-  <input id="nom" autocomplete="off">
-  <label for="adresse">Adresse du bien</label>
-  <input id="adresse" autocomplete="off" placeholder="Tapez le début de l'adresse">
-  <ul id="propositions"></ul>
-  <label for="cpville">Code postal et ville</label>
-  <input id="cpville" autocomplete="off">
-  <button id="btnClient">Valider</button>
-</section>
+<main>
+  <div id="message" hidden></div>
 
-<section>
-  <h2>2 · Conseiller</h2>
-  <select id="conseiller"></select>
-  <button id="btnConseiller">Valider</button>
-  <button id="btnPhoto" class="leger">Changer la photo du conseiller…</button>
-  <input id="fichierPhoto" type="file" accept="image/*" hidden>
-</section>
+  <!-- accueil -->
+  <section id="vAccueil" hidden>
+    <p class="aide" id="accueilTexte">Créer un nouvel avis de valeur :</p>
+    <button class="tuile" id="btnMaison">Nouvel avis · maison ou villa<small>À partir du modèle de l'agence</small></button>
+    <button class="tuile" id="btnAppart">Nouvel avis · appartement<small>À partir du modèle de l'agence</small></button>
+    <button class="tuile" id="btnReprendre" hidden>Reprendre le remplissage<small id="reprendreInfo"></small></button>
+  </section>
 
-<section>
-  <h2>Champs restants</h2>
-  <div id="restants">…</div>
-  <button id="btnScan" class="leger">Relire le document</button>
-</section>
+  <!-- un champ -->
+  <section id="vChamp" hidden>
+    <div class="rappel" id="rappel"></div>
+    <div class="carte">
+      <p class="aide" id="aide"></p>
+      <div id="blocPhrase"><div class="titre">Dans l'avis</div><p class="phrase" id="phrase"></p></div>
+      <input id="saisie" autocomplete="off" list="propositions">
+      <datalist id="propositions"></datalist>
+      <textarea id="saisieLongue" hidden></textarea>
+      <label class="case" id="blocCase" hidden><input type="checkbox" id="caseV" checked><span id="caseTexte"></span></label>
+    </div>
+    <div class="carte">
+      <div class="ligne"><div class="titre">Sur cette page</div><div class="titre" id="surPageN"></div></div>
+      <ul class="liste" id="surPage"></ul>
+    </div>
+  </section>
 
-<section>
-  <h2>Journal de l'essai</h2>
-  <button id="btnDiag" class="leger">Diagnostic</button>
-  <ul id="journal"></ul>
-</section>
+  <!-- fin -->
+  <section id="vFin" hidden>
+    <div class="carte">
+      <p id="finTexte"></p>
+      <ul class="liste" id="finListe"></ul>
+    </div>
+  </section>
+
+  <details><summary>Journal</summary><ul id="journal"></ul></details>
+</main>
+
+<footer id="pied" hidden>
+  <div class="ligne">
+    <button class="lien" id="btnPrecedent">‹ Précédent</button>
+    <button class="principal" id="btnValider">Valider ›</button>
+  </div>
+  <div class="ligne">
+    <span><button class="lien" id="btnVide">Laisser vide</button> · <button class="lien" id="btnPhrase">Retirer la phrase</button> · <button class="lien" id="btnPasser">Passer</button></span>
+    <button class="lien arreter" id="btnArreter">Arrêter</button>
+  </div>
+  <div class="ensuite" id="ensuite"></div>
+</footer>
 
 <script>
   // charge toujours la dernière version du code (le cache de PowerPoint Mac garde sinon l'ancienne)
   (function () {
-    var s = document.createElement('script');
-    s.src = 'taskpane.js?t=' + Date.now();
-    document.body.appendChild(s);
+    var t = Date.now();
+    var a = document.createElement('script');
+    a.src = 'texte.js?t=' + t;
+    a.onload = function () {
+      var b = document.createElement('script');
+      b.src = 'taskpane.js?t=' + t;
+      document.body.appendChild(b);
+    };
+    document.body.appendChild(a);
   })();
 </script>
 </body>

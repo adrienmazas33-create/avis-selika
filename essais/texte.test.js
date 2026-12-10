@@ -1,0 +1,81 @@
+// Essais des fonctions de texte : node essais/texte.test.js
+'use strict';
+const T = require('../texte.js');
+let ko = 0, n = 0;
+function egal(a, b, quoi) { n++; if (a !== b) { ko++; console.log('ÉCHEC', quoi, '\n  obtenu :', JSON.stringify(a), '\n  attendu:', JSON.stringify(b)); } }
+function joue(t, ops) { for (const o of ops) t = T.Appliquer(t, o); return t; }
+const N = T.NBSP;
+
+// noms (mêmes cas que EssaiNoms du VBA)
+for (const [a, b] of [['dupont', 'DUPONT'], ['jean dupont', 'Jean DUPONT'], ['jean et marie dupont', 'Jean et Marie DUPONT'],
+  ['jean dupont et marie martin', 'Jean DUPONT et Marie MARTIN'], ['JEAN DUPONT', 'Jean DUPONT'], ['jean-pierre DUPONT', 'Jean-Pierre DUPONT'],
+  ['Jean de la fontaine', 'Jean DE LA FONTAINE'], ['DUPONT-TEST', 'DUPONT-TEST'], ['marie  le  gall', 'Marie LE GALL'],
+  ['Jean DUPONT', 'Jean DUPONT'], ['jean & marie dupont', 'Jean & Marie DUPONT'], ['SCI les pins', 'SCI Les PINS']]) egal(T.NomClient(a), b, 'nom ' + a);
+egal(T.VoieMinuscule('12 Allée des Pins'), '12 allée des Pins', 'voie');
+egal(T.VoieMinuscule('12 bis Boulevard de la Plage'), '12 bis boulevard de la Plage', 'voie bis');
+egal(T.VoieMinuscule('12 Grande Rue'), '12 Grande Rue', 'grande rue');
+egal(T.Formater('surface habitable', '4,2 x 3,1'), '13,02', 'calcul');
+egal(T.Formater('surface habitable', '142.5'), '142,50', 'surface');
+egal(T.Formater('prix bas', '650000'), '650' + N + '000', 'prix');
+egal(T.Formater('distance', '450,7'), '450', 'distance');
+egal(T.Formater('date de l’avis', '3/2/26'), '03/02/2026', 'date');
+egal(T.Cle(' NOM  DU CLIENT '), 'nom du client', 'clé');
+egal(T.Cle("date de l'échange"), 'date de l’échange', 'clé apostrophe');
+
+// recherche des champs
+const p1 = '[civilité] [NOM DU CLIENT],\r[adresse],\r[code postal et ville] ';
+egal(T.Champs(p1).length, 4, 'champs');
+egal(T.Cle(p1.slice(T.Champs(p1)[1].s + 1, T.Champs(p1)[1].e)), 'nom du client', 'champ 2');
+
+// poser : majuscule en début de phrase, point en double
+let t = 'Il s’agit d’une [type de bien] dénommée.\r[Eau chaude]. Fin';
+let c = T.ChercherChamp(t, 0, 'eau chaude');
+let r = T.OperationsPoser(t, c.s, c.e, 'eau chaude', 'ballon électrique.');
+egal(joue(t, r.ops), 'Il s’agit d’une [type de bien] dénommée.\rBallon électrique. Fin', 'poser maj + point');
+
+// laisser vide : petits mots retirés
+t = 'Il s’agit d’une villa dénommée «' + N + '[nom de la villa]' + N + '» bâtie à usage individuel construite en [année de construction] par [constructeur], d’une surface';
+c = T.ChercherChamp(t, 0, 'nom de la villa');
+t = joue(t, T.RetirerChamp(t, c.s, c.e, 'nom de la villa'));
+egal(t, 'Il s’agit d’une villa bâtie à usage individuel construite en [année de construction] par [constructeur], d’une surface', 'vide villa');
+c = T.ChercherChamp(t, 0, 'constructeur');
+t = joue(t, T.RetirerChamp(t, c.s, c.e, 'constructeur'));
+egal(t, 'Il s’agit d’une villa bâtie à usage individuel construite en [année de construction], d’une surface', 'vide constructeur');
+
+// champ en début de phrase laissé vide : la phrase part
+t = 'Chauffage gaz. [Eau chaude]. Climatisation [climatisation].';
+c = T.ChercherChamp(t, 0, 'eau chaude');
+egal(joue(t, T.RetirerChamp(t, c.s, c.e, 'eau chaude')), 'Chauffage gaz. Climatisation [climatisation].', 'vide eau chaude');
+// liste dans une courte phrase : la phrase part
+t = 'Volets [volets]. Chauffage [chauffage].';
+c = T.ChercherChamp(t, 0, 'volets');
+egal(joue(t, T.RetirerChamp(t, c.s, c.e, 'volets')), 'Chauffage [chauffage].', 'vide liste');
+// mais pas si une réponse est déjà posée dans la phrase
+t = 'Menuiseries en PVC [vitrage]. Volets roulants.';
+c = T.ChercherChamp(t, 0, 'vitrage');
+egal(joue(t, T.RetirerChamp(t, c.s, c.e, 'vitrage', ['PVC'])), 'Menuiseries en PVC. Volets roulants.', 'vide liste avec réponse');
+// paragraphe vidé : supprimé
+t = 'Ligne 1\r[Autres prestations].\rLigne 3';
+c = T.ChercherChamp(t, 0, 'autres prestations');
+egal(joue(t, T.RetirerChamp(t, c.s, c.e, 'autres prestations')), 'Ligne 1\rLigne 3', 'paragraphe vidé');
+// retirer la phrase
+t = 'Les prestations sont bonnes. Menuiseries en [menuiseries] [vitrage]. Volets [volets].';
+c = T.ChercherChamp(t, 0, 'vitrage');
+egal(joue(t, T.RetirerPhrase(t, c.s, c.e)), 'Les prestations sont bonnes. Volets [volets].', 'retirer phrase');
+// lots
+t = 'dans [immeuble] de [nombre de lots] lots, dont [nombre de lots d’habitation] lots à usage d’habitation et [nombre de lots de stationnement] lots à usage de stationnement.';
+c = T.ChercherChamp(t, 0, 'nombre de lots');
+r = T.OperationsPoser(t, c.s, c.e, 'nombre de lots', '1');
+egal(joue(t, r.ops).slice(0, 30), 'dans [immeuble] de 1 lot, dont', 'accord lot');
+c = T.ChercherChamp(t, 0, 'nombre de lots de stationnement');
+egal(joue(t, T.RetirerChamp(t, c.s, c.e, 'nombre de lots de stationnement')).endsWith('lots à usage d’habitation.'), true, 'lots stationnement fin');
+// différence (Précédent)
+egal(JSON.stringify(T.Difference('Madame DUPONT,', '[civilité] DUPONT,')), JSON.stringify({ pos: 0, len: 6, txt: '[civilité]' }), 'différence');
+// contexte
+t = 'À l’attention de M. et Mme [NOM DU CLIENT]'; c = T.ChercherChamp(t, 0, '');
+egal(T.PhraseContexte(t, c.s, c.e), 'et Mme ______', 'contexte (coupé après « M. », comme le VBA)');
+// ordre des formes
+egal(T.Ordre([{ top: 100, left: 0, n: 'b' }, { top: 10, left: 50, n: 'a2' }, { top: 12, left: 5, n: 'a1' }]).map((x) => x.n).join(','), 'a1,a2,b', 'ordre');
+
+console.log(`${n - ko}/${n} essais réussis`);
+process.exit(ko ? 1 : 0);
