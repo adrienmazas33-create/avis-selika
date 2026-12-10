@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -75,7 +75,7 @@ function aideCopro(k) {
   return '';
 }
 async function lireTags(ctx) {
-  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO', 'CONFIG', 'SH'];
+  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO', 'CONFIG', 'SH', 'PHOTO'];
   const it = noms.map((n) => { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); return t; });
   await ctx.sync();
   E.tags = {};
@@ -188,7 +188,9 @@ function prochain(doc, pos) {
     const fs = doc[iSl].formes;
     while (iSh < fs.length) {
       const f = fs[iSh];
-      if (f.text) {
+      if (f.name === NOM_PHOTO && !(E.tags || {}).PHOTO) {
+        if (saut < 1) return { iSl, iSh, saut, forme: f, s: -1, e: -1, lab: 'photo de la façade', k: 'photo de la façade', page: doc[iSl], photo: true };
+      } else if (f.text) {
         const cs = T.Champs(f.text);
         if (saut < cs.length) {
           const c = cs[saut];
@@ -377,6 +379,7 @@ async function consequences(ctx, k, v) {
     if (c && c.tel) await remplirPartout(ctx, 'téléphone du conseiller', c.tel);
     if (c && c.mail) await remplirPartout(ctx, 'email du conseiller', c.mail);
     if (c && c.sexe) await votreConseiller(ctx, c.sexe === 'F');
+    await imagesConseiller(ctx, c ? c.nom : v.trim());
   }
   if (k === 'configuration' && /plain-pied/i.test(v)) await retirerPartout(ctx, 'niveau');
   if (k === 'nom de la résidence') await poserLotsResidence(ctx, v);
@@ -492,6 +495,7 @@ async function suivant() {
   await PowerPoint.run(async (ctx) => {
     const t0 = performance.now();
     let doc = await lireAvis(ctx);
+    await lireTags(ctx);          // (avant prochain : la photo déjà posée n'est plus demandée)
     let c = prochain(doc, E.pos);
     // (sécurité : le même champ revient alors qu'il a été traité -> on le saute)
     if (c && E.sig && E.sig === `${c.forme.cle}|${c.s}|${c.forme.text}`) { E.pos.saut++; c = prochain(doc, E.pos); }
@@ -540,11 +544,13 @@ function afficherChamp(doc, c) {
   $('barre').style.width = pct + '%';
   $('rappel').textContent = E.dernier;
   $('aide').textContent = aideDe(c.k);
-  const ph = T.PhraseContexte(c.forme.text, c.s, c.e);
+  const ph = c.photo ? '' : T.PhraseContexte(c.forme.text, c.s, c.e);
   $('phrase').textContent = ph;
   $('blocPhrase').hidden = !ph;
   const long = c.k.startsWith('autres');
-  $('saisie').hidden = long; $('saisieLongue').hidden = !long;
+  $('saisie').hidden = long || !!c.photo; $('saisieLongue').hidden = !long;
+  $('blocPhoto').hidden = !c.photo;
+  if (c.photo) preparerPhoto();
   let v = T.ValeurParDefaut(c.k);
   if (c.k === 'nom de la résidence') v = residenceProposee();
   if (c.k === 'nombre de lots') v = coproAvis(3);
@@ -557,7 +563,7 @@ function afficherChamp(doc, c) {
   preparerChoix(c.k, v);
   if (c.k === 'adresse') preparerAdresses();
   $('blocPieces').hidden = !EST_PIECES(c.k);
-  $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : 'Valider ›';
+  $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : c.photo ? 'Insérer la photo ›' : 'Valider ›';
   if (EST_PIECES(c.k)) preparerPieces(c);
   // date de l'échange : case « recontacté »
   const avecCase = c.k === 'date de l’échange';
@@ -745,6 +751,154 @@ function deplacerAdresse(pas) {
   return true;
 }
 
+// ---------- images : photo de la façade, photo et signature du conseiller (ChoisirPhoto, RemplacerImage) ----------
+const NOM_PHOTO = 'Photo façade';
+const PH = { fichier: null, url: '' };
+async function chargerBitmap(blob) {
+  try { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); } catch (e) { /* (plus ancien : <img>) */ }
+  return new Promise((ok, ko) => {
+    const im = new Image();
+    im.onload = () => ok(im);
+    im.onerror = () => ko(new Error('image illisible (une photo iPhone HEIC doit d’abord être enregistrée en JPEG)'));
+    im.src = URL.createObjectURL(blob);
+  });
+}
+// remplir : recadrée au centre pour couvrir tout le cadre (JPEG) ; sinon entière au centre, fond transparent (PNG)
+async function imagePourCadre(blob, W, H, remplir) {
+  const b = await chargerBitmap(blob);
+  const bw = b.naturalWidth || b.width, bh = b.naturalHeight || b.height, r = W / H;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  if (remplir) {
+    let sw = bw, sh = bh;
+    if (bw / bh > r) sw = bh * r; else sh = bw / r;
+    c.width = Math.round(Math.min(sw, 1600)); c.height = Math.round(c.width / r);
+    g.drawImage(b, (bw - sw) / 2, (bh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+  }
+  let cw = bw, ch = bh;
+  if (bw / bh > r) ch = bw / r; else cw = bh * r;
+  const k = Math.min(1, 1600 / Math.max(cw, ch));
+  c.width = Math.round(cw * k); c.height = Math.round(ch * k);
+  g.drawImage(b, (c.width - bw * k) / 2, (c.height - bh * k) / 2, bw * k, bh * k);
+  return c.toDataURL('image/png').split(',')[1];
+}
+// Pose une image à la place de l'image « nom » de la diapo : même endroit, même taille, même rang.
+// garderCadre : l'image d'origine du modèle reste dessous (son ombre et son cadre restent visibles) ;
+// une image déjà posée par l'outil est remplacée.
+async function insererImage(ctx, pageId, nom, fabrique, garderCadre) {
+  const sh = ctx.presentation.slides.getItem(pageId).shapes;
+  sh.load('items/id,items/name,items/left,items/top,items/width,items/height,items/zOrderPosition');
+  await ctx.sync();
+  const cadre = sh.items.find((x) => x.name === nom + ' (cadre)');
+  const ancien = sh.items.find((x) => x.name === nom);
+  const ref = ancien || cadre;
+  if (!ref) return false;
+  const b64 = await fabrique(ref.width, ref.height);
+  const avant = new Set(sh.items.map((x) => x.id));
+  ctx.presentation.setSelectedSlides([pageId]);
+  await ctx.sync();
+  const r = await new Promise((ok) => Office.context.document.setSelectedDataAsync(b64,
+    { coercionType: Office.CoercionType.Image, imageLeft: ref.left, imageTop: ref.top, imageWidth: ref.width, imageHeight: ref.height }, ok));
+  if (r.status !== Office.AsyncResultStatus.Succeeded) throw new Error('image non insérée' + (r.error ? ' : ' + r.error.message : ''));
+  sh.load('items/id,items/name');
+  await ctx.sync();
+  const n = sh.items.find((x) => !avant.has(x.id));
+  if (!n) throw new Error('image insérée introuvable');
+  const rang = ref.zOrderPosition;
+  let garde = null;
+  if (ancien && garderCadre && !cadre) { ancien.name = nom + ' (cadre)'; garde = ancien; }
+  else if (ancien) ancien.delete();
+  if (!garde && cadre) garde = cadre;
+  n.name = nom;
+  n.tags.add('AVIS_IMAGE', '1');
+  await ctx.sync();
+  // (au rang de l'image remplacée, ou juste au-dessus du cadre gardé)
+  let cible = rang;
+  if (garde) { garde.load('zOrderPosition'); await ctx.sync(); cible = garde.zOrderPosition + 1; }
+  for (let i = 0; i < 80; i++) {
+    n.load('zOrderPosition');
+    await ctx.sync();
+    if (n.zOrderPosition <= cible) break;
+    n.setZOrder('SendBackward');
+  }
+  return true;
+}
+
+function preparerPhoto() {
+  PH.fichier = null;
+  if (PH.url) URL.revokeObjectURL(PH.url);
+  PH.url = '';
+  $('apercuPhoto').hidden = true;
+  $('photoNom').textContent = 'Aucune photo choisie.';
+  $('fichierPhoto').value = '';
+}
+function photoChoisie(f) {
+  if (!f) return;
+  PH.fichier = f;
+  if (PH.url) URL.revokeObjectURL(PH.url);
+  PH.url = URL.createObjectURL(f);
+  $('apercuPhoto').src = PH.url; $('apercuPhoto').hidden = false;
+  $('photoNom').textContent = f.name || 'photo';
+  message('');
+}
+async function repondrePhoto(act) {
+  const c = E.champ;
+  if (act === 'ok' && !PH.fichier) { message('Choisissez d’abord la photo (bouton « Choisir la photo »), ou « Passer ».'); return; }
+  if (act === 'passer') {
+    E.pos.saut++; E.sig = '';
+    E.dernier = 'Photo de la façade : passée (à faire plus tard)';
+    return suivant();
+  }
+  if (act === 'ok') {
+    await PowerPoint.run(async (ctx) => {
+      await insererImage(ctx, c.page.id, NOM_PHOTO, (W, H) => imagePourCadre(PH.fichier, W, H, true), true);
+      ctx.presentation.tags.add('PHOTO', '1');
+      await ctx.sync();
+    });
+    E.tags.PHOTO = '1';
+    E.dernier = 'Photo de la façade : posée';
+    E.faits.push({ page: c.page.n, lab: 'Photo de la façade', v: PH.fichier.name || 'posée' });
+    log('Photo de la façade : ' + (PH.fichier.name || 'posée'));
+  } else {
+    // (vide ou phrase : le cadre reste sans photo et n'est plus demandé)
+    await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('PHOTO', '0'); await ctx.sync(); });
+    E.tags.PHOTO = '0';
+    E.dernier = 'Photo de la façade : sans photo';
+    E.faits.push({ page: c.page.n, lab: 'Photo de la façade', v: 'sans photo' });
+  }
+  preparerPhoto();
+  E.sig = '';
+  await suivant();
+}
+
+// Photo et signature du conseiller : <dossier des conseillers>/<Nom>.png|.jpg et <Nom> signature.png
+// (dossier fictif du dépôt en attendant le SharePoint de l'agence : localStorage « avisConseillersURL »)
+function dossierConseillers() { return localStorage.getItem('avisConseillersURL') || 'conseillers/'; }
+async function fichierConseiller(nom, suffixe) {
+  for (const x of ['.png', '.jpg', '.jpeg']) {
+    try {
+      const r = await fetch(dossierConseillers() + encodeURIComponent(nom + suffixe + x), { cache: 'no-cache' });
+      if (r.ok) return await r.blob();
+    } catch (e) { /* (suivant) */ }
+  }
+  return null;
+}
+async function imagesConseiller(ctx, nom) {
+  if (!nom) return;
+  const doc = await lireAvis(ctx);
+  const manque = [];
+  for (const [forme, suffixe, remplir, quoi] of [['Photo conseiller', '', true, 'la photo'], ['Signature', ' signature', false, 'la signature']]) {
+    const pages = doc.filter((p) => p.formes.some((f) => f.name === forme || f.name === forme + ' (cadre)'));
+    if (!pages.length) continue;
+    const blob = await fichierConseiller(nom, suffixe);
+    if (!blob) { manque.push(`${quoi} (« ${nom}${suffixe}.png »)`); continue; }
+    for (const p of pages) await insererImage(ctx, p.id, forme, (W, H) => imagePourCadre(blob, W, H, remplir), remplir);
+  }
+  log(`Images du conseiller ${nom} : ${manque.length ? 'manque ' + manque.join(', ') : 'photo et signature posées'}`, manque.length > 0);
+  if (manque.length) E.manqueConseiller = `Pour ${nom}, il manque ${manque.join(' et ')} dans le dossier des conseillers : l’image du modèle reste en place.`;
+}
+
 // ---------- pièces, annexes et niveaux (Repeteur) ----------
 const PC = { cle: '', ajoutees: 0, ed: 0, confirme: false };
 function preparerPieces(c) {
@@ -915,10 +1069,11 @@ async function rafraichirPieces() {
 }
 
 function aideDe(k) {
+  if (k === 'photo de la façade') return 'Choisissez la photo de la façade (JPEG ou PNG ; une photo iPhone HEIC peut ne pas s’ouvrir) : elle est recadrée pour remplir le cadre de la première page. « Laisser vide » garde le cadre sans photo.';
   if (k === '+ annexe') return 'Choisissez l’annexe (ou tapez-la), sa surface si besoin, puis Entrée. « Terminer les annexes » quand la liste est complète.';
   if (k === '+ pièce') return 'Tapez la pièce et sa surface d’un trait (« chambre 12,5 ») puis Entrée, ou choisissez-la dans la liste. '
     + (/plain-pied/i.test(E.tags.CONFIG) ? '' : '« Niveau suivant » pour l’étage, ') + '« Terminer les pièces » quand tout est saisi.';
-  if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone et son e-mail suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
+  if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone, son e-mail, sa photo et sa signature suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
   if (k === 'adresse') return E.tags.TYPE === 'appartement'
     ? 'Numéro et rue (ex. : 12 allée des Pins), ou le nom de la résidence. Cliquez une proposition : le code postal et la ville suivent tout seuls.'
     : 'Numéro et rue (ex. : 12 allée des Pins). Cliquez une adresse proposée : le code postal et la ville suivent tout seuls.';
@@ -972,6 +1127,7 @@ async function repondre(act) {
   const c = E.champ;
   if (!c) return;
   if (EST_PIECES(c.k) && act === 'ok') return actionPieces('ajouter');
+  if (c.photo) return repondrePhoto(act);
   const v = champSaisie().value;
   const caseV = $('caseV').checked;
   E.pile[E.pile.length - 1].reponse = { act, v, caseV };
@@ -1026,6 +1182,7 @@ async function repondre(act) {
   if (rappel) E.dernier = rappel;
   if (act !== 'passer' && rappel) E.faits.push({ page: c.page.n, lab: T.LibelleChamp(c.lab), v: act === 'ok' ? rappel.split(' : ').slice(1).join(' : ') : rappel.split(' : ')[1] || '' });
   await suivant();
+  if (E.manqueConseiller) { message(E.manqueConseiller); E.manqueConseiller = ''; }
 }
 
 async function precedent() {
@@ -1110,6 +1267,7 @@ Office.onReady(async (info) => {
   $('btnPrecedent').onclick = () => garde(precedent);
   $('btnArreter').onclick = arreter;
   $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
+  $('fichierPhoto').onchange = (ev) => photoChoisie(ev.target.files && ev.target.files[0]);
   $('btnFinPieces').onclick = () => garde(() => actionPieces('fin'));
   for (const id of ['surfH', 'surfA']) $(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
   $('saisie').addEventListener('keydown', (ev) => {
@@ -1150,6 +1308,7 @@ Office.onReady(async (info) => {
 // ---------- essai automatique (fichier « Essai web… ») ----------
 const SCENARIO = {
   'conseiller': [['liste', 'test']],
+  'photo de la façade': [['photo']],
   'civilité': [['ok', 'Monsieur et Madame']],
   'nom du client': [['ok', 'jean et marie dupont-essai']],
   'adresse': [['adresse', '182 bd de la plage', 0]],
@@ -1210,6 +1369,17 @@ async function essaiAuto() {
       log(`Essai : adresse « ${r[1]} » -> ${AD.props.map((p) => (p.nom ? p.nom + ' · ' : '') + p.rue + ' / ' + p.cpv).join(' ; ') || $('choixVide').textContent}`);
       if (AD.props[r[2]]) { await choisirAdresse(r[2]); continue; }
       r[0] = 'ok';
+    }
+    if (r[0] === 'photo') {
+      // (photo d'essai en hauteur : le recadrage doit la mettre au format du cadre)
+      const c = document.createElement('canvas'); c.width = 900; c.height = 1200;
+      const g = c.getContext('2d'), d = g.createLinearGradient(0, 0, 0, 1200);
+      d.addColorStop(0, '#2E7D57'); d.addColorStop(1, '#F2C94C'); g.fillStyle = d; g.fillRect(0, 0, 900, 1200);
+      g.fillStyle = '#fff'; g.font = '120px sans-serif'; g.fillText('ESSAI', 260, 640);
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+      photoChoisie(new File([blob], 'essai.jpg', { type: 'image/jpeg' }));
+      await garde(() => repondre('ok'));
+      continue;
     }
     if (r[0] === 'pieces') {
       for (const x of r[1]) {

@@ -127,6 +127,12 @@
         <div class="choixVide" id="choixVide" hidden></div>
       </div>
       <textarea id="saisieLongue" hidden></textarea>
+      <div id="blocPhoto" hidden>
+        <label class="secondaire" for="fichierPhoto" style="display:inline-block;cursor:pointer">Choisir la photo…</label>
+        <input type="file" id="fichierPhoto" accept="image/*" hidden>
+        <div class="choixN" id="photoNom"></div>
+        <img id="apercuPhoto" alt="" hidden style="max-width:100%;max-height:220px;margin-top:8px;border:1px solid var(--filet)">
+      </div>
       <div id="blocPieces" hidden>
         <ul id="niveaux"></ul>
         <div class="surfaces">
