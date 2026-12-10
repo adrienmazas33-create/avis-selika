@@ -38,6 +38,7 @@
   #choix li.tit { font-size: 11px; font-weight: 700; color: var(--gris); text-transform: uppercase; letter-spacing: .04em;
                   cursor: default; padding-top: 9px; background: none; box-shadow: none; }
   #choix li .txt { flex: 1; }
+  #choix li .cpv { color: var(--gris); font-size: 12px; white-space: nowrap; }
   #choix li .cb { width: 15px; height: 15px; border: 1.5px solid #9aa5a0; flex: none; background: #fff; }
   #choix li.coche .cb { background: var(--vert); border-color: var(--vert);
                         box-shadow: inset 0 0 0 2px #fff; }
@@ -147,9 +148,14 @@
     var a = document.createElement('script');
     a.src = 'texte.js?t=' + t;
     a.onload = function () {
+      var c = document.createElement('script');
+      c.src = 'adresse.js?t=' + t;
+      document.body.appendChild(c);
+      c.onload = function () {
       var b = document.createElement('script');
       b.src = 'taskpane.js?t=' + t;
       document.body.appendChild(b);
+      };
     };
     document.body.appendChild(a);
   })();

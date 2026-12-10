@@ -91,7 +91,8 @@
     'surface habitable': 'SH', 'surface du terrain': 'TERRAIN', 'prix bas': 'PRIXBAS', 'prix haut': 'PRIXHAUT',
     'conseiller': 'CONSEILLER', 'configuration': 'CONFIG', 'nombre de lots': 'LOTS', 'nom de la résidence': 'RESIDENCE',
   };
-  const NOMS_MEMOIRE = ['NOM', 'CIVILITE', 'ADRESSE', 'CPVILLE', 'SH', 'PRIXBAS', 'PRIXHAUT', 'CONSEILLER', 'CONFIG', 'TERRAIN', 'LOTS', 'RESIDENCE'];
+  const NOMS_MEMOIRE = ['NOM', 'CIVILITE', 'ADRESSE', 'CPVILLE', 'SH', 'PRIXBAS', 'PRIXHAUT', 'CONSEILLER', 'CONFIG', 'TERRAIN', 'LOTS', 'RESIDENCE',
+    'RESCHOISIE', 'COPRO'];
 
   // ---------- mise en forme des réponses (Formater) ----------
   function estEt(w) { return w.toLowerCase() === 'et' || w === '&'; }

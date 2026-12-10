@@ -3,7 +3,8 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
+const A = window.Adresse;
 const T = window.Texte;
 
 // Listes de choix : listes.txt du complément (copie publique, conseillers fictifs) en attendant
@@ -21,6 +22,65 @@ async function chargerListes() {
     } catch (e) { log(`Listes introuvables à ${u.split('?')[0]} : ${e.message}`, true); }
   }
 }
+// Registre des copropriétés : donnée de l'agence, jamais dans le dépôt public. Lu à l'adresse privée
+// (localStorage « avisRegistreURL », SharePoint au jalon 5) ou, en essai local, dans prive/coproprietes.txt.
+let REG = null;
+async function chargerRegistre() {
+  const urls = [localStorage.getItem('avisRegistreURL'), 'prive/coproprietes.txt?t=' + Date.now()].filter(Boolean);
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: 'no-store' });
+      if (!r.ok) continue;
+      REG = A.LireRegistre(await r.text());
+      log(`Registre des copropriétés : ${REG.lignes.length} lignes`);
+      return;
+    } catch (e) { /* (pas de registre : les résidences viennent du poste et de la liste de l'agence) */ }
+  }
+  log('Registre des copropriétés : absent (données de l’agence à brancher)');
+}
+// Résidences apprises par ce poste (adresses absentes du registre)
+function posteResidences() { try { return JSON.parse(localStorage.getItem('avisResidences') || '{}'); } catch (e) { return {}; } }
+function retenirResidence(nom) {
+  const r = A.ARetenir(REG, nom, E.tags.ADRESSE, E.cpPropose || E.tags.CPVILLE);
+  if (!r || E.essai) return;
+  const m = posteResidences(); m[r[0]] = r[1];
+  localStorage.setItem('avisResidences', JSON.stringify(m));
+}
+const connues = () => LST.listes['résidences connues'] || [];
+const cpvAvis = () => E.cpPropose || E.tags.CPVILLE || '';
+// Résidence proposée pour l'adresse de l'avis (choisie par son nom, déjà saisie, sinon registre / poste / agence)
+function residenceProposee() {
+  if (E.tags.RESCHOISIE) return E.tags.RESCHOISIE;
+  if (E.tags.RESIDENCE) return E.tags.RESIDENCE;
+  if (!E.tags.ADRESSE) return '';
+  return A.ResidenceConnue(REG, posteResidences(), connues(), E.tags.ADRESSE, cpvAvis());
+}
+// Copropriété de l'avis (choisie par son nom, sinon celle de l'adresse sauf si elle porte un autre nom)
+function coproAvis(n) {
+  let l = E.tags.COPRO;
+  if (!l) {
+    l = A.CoproLigne(REG, E.tags.ADRESSE, cpvAvis());
+    if (!l || A.AutreCopro(l, E.tags.RESIDENCE)) return '';
+  }
+  return (l.split('|')[n] || '').trim();
+}
+function aideCopro(k) {
+  const nom = coproAvis(2), lots = coproAvis(3), hab = coproAvis(4), sta = coproAvis(5), per = coproAvis(6), reg = coproAvis(7);
+  if (!lots) return '';
+  const x = 'Registre des copropriétés' + (nom ? ` (${nom})` : '') + ' : ';
+  if (k.startsWith('nombre de lots')) return x + `${lots} lots, dont ${hab} d’habitation et ${sta} de stationnement. Entrée pour garder, ou corrigez d’après le PV d’AG.`;
+  if (k === 'année de l’immeuble' && (per || reg))
+    return x + (per ? 'construit ' + per : '') + (per && reg ? ' ; ' : '') + (reg ? 'règlement de copropriété de ' + reg : '') + '. Tapez l’année (ex. : 1994).';
+  return '';
+}
+async function lireTags(ctx) {
+  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO'];
+  const it = noms.map((n) => { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); return t; });
+  await ctx.sync();
+  E.tags = {};
+  noms.forEach((n, i) => { E.tags[n] = it[i].isNullObject ? '' : it[i].value; });
+}
+
 // Habitudes (les choix les plus pris remontent en tête), gardées sur ce poste
 function habitudes() { try { return JSON.parse(localStorage.getItem('avisHabitudes') || '{}'); } catch (e) { return {}; } }
 function noterHabitude(cl, v) {
@@ -69,7 +129,8 @@ async function garde(f) {
 
 // ---------- état du pas à pas ----------
 // pos = {iSl, iSh, saut} : diapo, forme (dans l'ordre de lecture), nombre de champs « passés » au début de la forme
-const E = { pos: { iSl: 0, iSh: 0, saut: 0 }, pile: [], faits: [], dernier: '', saute: false, champ: null, precedente: null, sig: '' };
+const E = { pos: { iSl: 0, iSh: 0, saut: 0 }, pile: [], faits: [], dernier: '', saute: false, champ: null, precedente: null, sig: '',
+  tags: {}, cpPropose: '', adrProp: null };
 
 // ---------- lecture du document ----------
 // [{id, n, formes: [{shape, cle, type, top, left, tr, text}]}], formes dans l'ordre de lecture (comme Formes + Ordre du VBA)
@@ -259,6 +320,7 @@ async function noterEntree(ctx, f, k, lab, v) {
 async function memoriser(ctx, k, v) {
   const n = T.MEMOIRE[k];
   if (n) { ctx.presentation.tags.add(n, v); await ctx.sync(); }
+  if (n === 'RESIDENCE') { await lireTags(ctx); retenirResidence(v); }
 }
 
 // ---------- poser, retirer ----------
@@ -293,6 +355,7 @@ async function consequences(ctx, k, v) {
     if (c && c.sexe) await votreConseiller(ctx, c.sexe === 'F');
   }
   if (k === 'configuration' && /plain-pied/i.test(v)) await retirerPartout(ctx, 'niveau');
+  if (k === 'nom de la résidence') await poserLotsResidence(ctx, v);
   if (k === 'type d’appartement') {
     if (/triplex/i.test(v)) ctx.presentation.tags.add('CONFIG', 'sur trois niveaux');
     else if (/duplex/i.test(v)) ctx.presentation.tags.add('CONFIG', 'sur deux niveaux');
@@ -313,6 +376,21 @@ async function votreConseiller(ctx, femme) {
     const voulu = femme ? 'ère' : 'er';
     if (m && m[1] !== voulu) await executer(ctx, f, [{ pos: i + 14, len: m[1].length, txt: voulu }]);
   }
+}
+
+// Nom de la résidence validé : s'il est au registre, les trois nombres de lots s'écrivent tout de suite (PoserLotsResidence)
+async function poserLotsResidence(ctx, nom) {
+  await lireTags(ctx);
+  if (E.tags.TYPE !== 'appartement') return;
+  const l = A.CoproDuNom(REG, connues(), nom, { copro: E.tags.COPRO, adresse: E.tags.ADRESSE, cpv: cpvAvis() });
+  if (!l) return;
+  const p = l.split('|');
+  if (p.length < 6 || !(parseInt(p[3], 10) > 0)) return;
+  ctx.presentation.tags.add('COPRO', l);
+  await ctx.sync();
+  const cles = ['nombre de lots', 'nombre de lots d’habitation', 'nombre de lots de stationnement'];
+  for (let i = 0; i < 3; i++) if (p[3 + i].trim()) await remplirPartout(ctx, cles[i], p[3 + i].trim());
+  log(`Lots du registre (${p[2].trim()}) : ${p[3].trim()} / ${p[4].trim()} / ${p[5].trim()}`);
 }
 
 async function sansNiveaux(ctx) {
@@ -400,6 +478,7 @@ async function suivant() {
     const snap = await instantane(ctx, doc);
     E.pile.push(snap);
     E.champ = c;
+    await lireTags(ctx);
     afficherChamp(doc, c);
     // montrer le champ dans l'avis : sa diapo et sa forme. (Pas le texte du champ : tant que le complément VBA est
     // installé, un champ sélectionné ouvre aussi sa fenêtre.)
@@ -412,12 +491,19 @@ async function suivant() {
     setTimeout(() => champSaisie().focus(), 50);
     log(`→ ${T.LibelleChamp(c.lab)} (p. ${c.page.n}) prêt en ${Math.round(performance.now() - t0)} ms`);
   });
+  // adresse choisie juste avant parmi les propositions : son code postal et sa ville se posent tout seuls
+  if (E.champ && E.champ.k === 'code postal et ville' && E.cpPropose) {
+    $('saisie').value = E.cpPropose;
+    E.cpPropose = '';
+    await repondre('ok');
+  }
 }
 
 function champSaisie() { return E.champ && E.champ.k.startsWith('autres') ? $('saisieLongue') : $('saisie'); }
 
 function afficherChamp(doc, c) {
   vue('vChamp');
+  document.querySelector('main').scrollTop = 0;
   const restants = champsRestants(doc);
   const total = restants.length + E.faits.length;
   const pct = total ? Math.round(100 * E.faits.length / total) : 100;
@@ -434,9 +520,15 @@ function afficherChamp(doc, c) {
   const long = c.k.startsWith('autres');
   $('saisie').hidden = long; $('saisieLongue').hidden = !long;
   let v = T.ValeurParDefaut(c.k);
+  if (c.k === 'nom de la résidence') v = residenceProposee();
+  if (c.k === 'nombre de lots') v = coproAvis(3);
+  if (c.k === 'nombre de lots d’habitation') v = coproAvis(4);
+  if (c.k === 'nombre de lots de stationnement') v = coproAvis(5);
+  if (c.k === 'adresse') E.adrProp = null;
   if (E.precedente && E.precedente.act === 'ok' && E.precedente.v.trim()) v = E.precedente.v;
   champSaisie().value = v;
   preparerChoix(c.k, v);
+  if (c.k === 'adresse') preparerAdresses();
   // date de l'échange : case « recontacté »
   const avecCase = c.k === 'date de l’échange';
   $('blocCase').hidden = !avecCase;
@@ -554,9 +646,82 @@ function deplacer(pas) {
   return true;
 }
 
+// ---------- adresses proposées (Base Adresse Nationale) et résidences par leur nom (appartement) ----------
+const AD = { q: '', ban: null, msgBan: '', minuterie: 0, props: [], cur: -1 };
+function messageAdresses() {
+  return E.tags.TYPE === 'appartement'
+    ? 'Tapez le numéro et la rue, ou le nom de la résidence : les propositions s’affichent ici.'
+    : 'Tapez le numéro et la rue : les adresses officielles correspondantes s’affichent ici.';
+}
+function preparerAdresses() {
+  Object.assign(AD, { q: '', ban: null, msgBan: '', props: [], cur: -1 });
+  $('blocChoix').hidden = false;
+  $('saisie').placeholder = '';
+  majAdresses(true);
+}
+async function majAdresses(tout) {
+  const q = $('saisie').value.trim();
+  if (q.length < 5) { AD.ban = null; AD.q = ''; AD.msgBan = ''; }
+  else if (tout && q.toLowerCase() !== AD.q.toLowerCase()) {
+    AD.q = q;
+    try {
+      const r = await fetch(A.UrlAdresses(q), { headers: { Accept: 'application/json' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const js = await r.json();
+      if ($('saisie').value.trim() !== q) return;      // (la frappe a continué : une autre recherche suit)
+      AD.ban = A.AdressesDeReponse(js, q, LST.listes['code postal et ville']);
+      AD.msgBan = AD.ban.length ? '' : 'Aucune adresse trouvée pour l’instant : continuez à taper (Entrée garde votre texte).';
+    } catch (e) {
+      AD.ban = null;
+      AD.msgBan = 'Propositions indisponibles (pas de connexion internet) : tapez l’adresse normalement.';
+    }
+  }
+  // résidences d'abord (en laissant 2 lignes aux adresses officielles s'il y en a), puis les adresses
+  const res = E.tags.TYPE === 'appartement' ? A.ResidencesParNom(REG, posteResidences(), connues(), LST.listes['code postal et ville'], q) : [];
+  const nRes = AD.ban && AD.ban.length ? 3 : 5;
+  AD.props = [...res.slice(0, nRes), ...(AD.ban || [])].slice(0, 7);
+  AD.cur = -1;
+  const ul = $('choix');
+  ul.innerHTML = '';
+  AD.props.forEach((p, i) => {
+    const li = document.createElement('li');
+    const rue = T.VoieMinuscule(p.rue);
+    const t = document.createElement('span'); t.className = 'txt';
+    t.textContent = p.nom ? `${p.nom}  ·  ${A.RueCourte(rue)}` : rue;
+    const d = document.createElement('span'); d.className = 'cpv'; d.textContent = p.cpv.replace(/  /g, ' ');
+    li.append(t, d);
+    li.onmousedown = (ev) => ev.preventDefault();
+    li.onclick = () => choisirAdresse(i);
+    ul.appendChild(li);
+  });
+  $('choixN').textContent = '';
+  const msg = AD.props.length ? '' : (AD.q && AD.msgBan) || messageAdresses();
+  $('choixVide').textContent = msg; $('choixVide').hidden = !msg;
+}
+// adresse choisie : la case la reçoit, le code postal et la ville suivront tout seuls, et c'est validé
+function choisirAdresse(i) {
+  const p = AD.props[i];
+  if (!p) return;
+  const rue = T.VoieMinuscule(p.rue);
+  $('saisie').value = rue;
+  E.adrProp = { rue, cpv: p.cpv, nom: p.nom || '', ligne: p.ligne || 0 };
+  return garde(() => repondre('ok'));
+}
+function deplacerAdresse(pas) {
+  if (!AD.props.length) return false;
+  AD.cur = Math.max(0, Math.min(AD.props.length - 1, AD.cur + pas));
+  [...$('choix').children].forEach((x, j) => x.classList.toggle('cur', j === AD.cur));
+  return true;
+}
+
 function aideDe(k) {
   if (SANS_LISTE.has(k)) return 'La saisie guidée des pièces arrive à l’étape 4 du portage. Pour l’instant : « Passer », ou tapez le texte tel qu’il doit paraître.';
   if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone et son e-mail suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
+  if (k === 'adresse') return E.tags.TYPE === 'appartement'
+    ? 'Numéro et rue (ex. : 12 allée des Pins), ou le nom de la résidence. Cliquez une proposition : le code postal et la ville suivent tout seuls.'
+    : 'Numéro et rue (ex. : 12 allée des Pins). Cliquez une adresse proposée : le code postal et la ville suivent tout seuls.';
+  const ac = aideCopro(k);
+  if (ac) return ac;
   const cl = T.CleListe(k);
   if (cl && LST.listes[cl]) return LST.multi.has(cl)
     ? 'Cochez un ou plusieurs choix. Vous pouvez compléter le texte avant de valider.'
@@ -620,6 +785,19 @@ async function repondre(act) {
       s = x.s; e = x.e;
     }
     E.sig = `${f.cle}|${s}|${f.text}`;
+    if (c.k === 'adresse') {
+      const pr = act === 'ok' && E.adrProp && E.adrProp.rue === v.trim() ? E.adrProp : null;
+      E.cpPropose = pr ? pr.cpv : '';
+      if (act === 'ok') {
+        // (résidence choisie par son nom : son nom et sa copropriété servent aux champs suivants)
+        for (const n of ['RESCHOISIE', 'COPRO']) {
+          try { ctx.presentation.tags.delete(n); await ctx.sync(); } catch (e) { /* (absent) */ }
+        }
+        if (pr && pr.nom) ctx.presentation.tags.add('RESCHOISIE', pr.nom);
+        if (pr && pr.ligne && REG) ctx.presentation.tags.add('COPRO', REG.lignes[pr.ligne - 1]);
+        await ctx.sync();
+      }
+    }
     if (act === 'ok' && c.k === 'date de l’échange' && !caseV) {
       f.shape.delete();
       await ctx.sync();
@@ -656,6 +834,7 @@ async function precedent() {
   E.precedente = snap.reponse;
   E.faits.length = snap.faits;
   E.dernier = snap.dernier;
+  E.cpPropose = '';   // (en revenant en arrière, le code postal se redemande)
   E.sig = '';
   log(`Précédent : retour à la page ${snap.pos.iSl + 1}`);
   await suivant();
@@ -726,16 +905,31 @@ Office.onReady(async (info) => {
   $('btnPrecedent').onclick = () => garde(precedent);
   $('btnArreter').onclick = arreter;
   $('saisie').addEventListener('keydown', (ev) => {
+    if (E.champ && E.champ.k === 'adresse') {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { if (deplacerAdresse(ev.key === 'ArrowDown' ? 1 : -1)) ev.preventDefault(); return; }
+      if (ev.key === 'Enter' && AD.cur >= 0) { ev.preventDefault(); choisirAdresse(AD.cur); return; }
+    }
     if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); }
     else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { if (deplacer(ev.key === 'ArrowDown' ? 1 : -1)) ev.preventDefault(); }
     else if (ev.key === ' ' && ev.ctrlKey && CH.multi && CH.cur >= 0) { ev.preventDefault(); choisir(CH.cur, true); }
   });
   // une réponse : ce qui est tapé filtre la liste
-  $('saisie').addEventListener('input', () => { if (CH.cl && !CH.multi) { CH.cur = -1; montrerChoix($('saisie').value); } });
+  $('saisie').addEventListener('input', () => {
+    if (E.champ && E.champ.k === 'adresse') {
+      // résidences à chaque lettre ; adresses officielles à chaque mot fini, ou après une courte pause
+      clearTimeout(AD.minuterie);
+      const fin = / $/.test($('saisie').value);
+      majAdresses(fin);
+      if (!fin) AD.minuterie = setTimeout(() => majAdresses(true), 350);
+      return;
+    }
+    if (CH.cl && !CH.multi) { CH.cur = -1; montrerChoix($('saisie').value); }
+  });
   $('saisieLongue').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('btnValider').click(); } });
   await garde(async () => {
     await diagnostic();
     await chargerListes();
+    await chargerRegistre();
     const avis = await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'AVIS_SELIKA')) === '1');
     if (!avis) { vue('vAccueil'); return; }
     Office.context.document.settings.set('Office.AutoShowTaskpaneWithDocument', true);
@@ -750,8 +944,7 @@ const SCENARIO = {
   'conseiller': [['liste', 'test']],
   'civilité': [['ok', 'Monsieur et Madame']],
   'nom du client': [['ok', 'jean et marie dupont-essai']],
-  'adresse': [['ok', '15 Allée Stora']],
-  'code postal et ville': [['ok', '33120 Arcachon']],
+  'adresse': [['adresse', '182 bd de la plage', 0]],
   'date de l’échange': [['ok', '']],
   'type de bien': [['liste', 'arcachonn']],
   'nom de la villa': [['vide']],
@@ -771,12 +964,21 @@ const SCENARIO = {
   'prix haut': [['ok', '690000']],
   'date de l’avis': [['ok', '']],
 };
+// appartement : la résidence tapée par son nom dans la case adresse (registre : nom, code postal et lots suivent)
+const SCENARIO_APPART = {
+  'adresse': [['adresse', 'perli', 0]],
+  'nom de la résidence': [['ok', '']],
+  'complément d’adresse': [['ok', 'bât A, 3e étage']],
+  'type d’appartement': [['liste', 't3']],
+  'année de l’immeuble': [['ok', '1972']],
+};
 async function essaiAuto() {
   if (await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'ESSAI_FAIT')) !== '')) { log('Essai automatique déjà joué sur ce fichier.'); return; }
   log('Essai automatique : début.');
   E.essai = true;
   const t0 = performance.now();
-  const plan = JSON.parse(JSON.stringify(SCENARIO));
+  const appart = await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'TYPE')) === 'appartement');
+  const plan = JSON.parse(JSON.stringify(appart ? { ...SCENARIO, ...SCENARIO_APPART } : SCENARIO));
   for (let i = 0; i < 200 && E.champ; i++) {
     const k = E.champ.k;
     const r = (plan[k] && plan[k].shift()) || ['passer'];
@@ -786,6 +988,14 @@ async function essaiAuto() {
       continue;
     }
     if (r[0] === 'ok' && r[1]) champSaisie().value = r[1];
+    if (r[0] === 'adresse') {
+      // comme à la main : on tape, on clique la proposition n° r[2]
+      $('saisie').value = r[1];
+      await majAdresses(true);
+      log(`Essai : adresse « ${r[1]} » -> ${AD.props.map((p) => (p.nom ? p.nom + ' · ' : '') + p.rue + ' / ' + p.cpv).join(' ; ') || $('choixVide').textContent}`);
+      if (AD.props[r[2]]) { await choisirAdresse(r[2]); continue; }
+      r[0] = 'ok';
+    }
     if (r[0] === 'liste') {
       // comme à la main : on tape le début, la flèche prend le premier choix montré
       $('saisie').value = r[1];
