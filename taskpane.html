@@ -44,6 +44,23 @@
                         box-shadow: inset 0 0 0 2px #fff; }
   #choix li.coche .txt { color: var(--vertf); font-weight: 600; }
   #choix li .an { width: 58px; padding: 2px 4px; font: inherit; font-size: 13px; border: 1px solid var(--filet); }
+  .surfaces { display: flex; gap: 10px; margin: 8px 0 4px; font-size: 12px; color: var(--gris); }
+  .surfaces label { display: flex; align-items: center; gap: 6px; }
+  .surfaces input { width: 70px; padding: 6px; font: inherit; font-size: 14px; border: 1px solid var(--filet); }
+  #frequentes { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+  .puce { background: #fff; border: 1px solid var(--filet); padding: 3px 8px; font-size: 12px; color: var(--vertf); }
+  .puce:hover { background: var(--pale); }
+  #piecesListe { list-style: none; margin: 0; padding: 0; border: 1px solid var(--filet); }
+  #piecesListe li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; font-size: 14px; border-top: 1px solid #f0f3f1; }
+  #piecesListe li:first-child { border-top: 0; }
+  #piecesListe li:hover, #piecesListe li.ed { background: var(--pale); }
+  #piecesListe .nom { flex: 1; } #piecesListe .su { color: var(--gris); font-size: 12px; }
+  .mini { background: none; border: 0; color: var(--gris); padding: 0 4px; font-size: 14px; }
+  .mini:hover { color: var(--rouge); } .mini:disabled { visibility: hidden; }
+  #niveaux { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+  #niveaux li.ok { color: var(--gris); } #niveaux li.ok::before { content: "✓ "; color: var(--vert); }
+  #niveaux li.cours { color: var(--vertf); font-weight: 700; } #niveaux li.apres { color: #9aa5a0; }
+  .secondaire { background: var(--vertf); color: #fff; border: 0; border-bottom: 3px solid var(--jaune); padding: 7px 12px; font-size: 13px; font-weight: 600; margin-top: 8px; }
   .choixVide { color: var(--gris); font-size: 12px; padding: 6px 2px; }
   .case { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 13px; }
   .liste { list-style: none; margin: 0; padding: 0; }
@@ -110,6 +127,19 @@
         <div class="choixVide" id="choixVide" hidden></div>
       </div>
       <textarea id="saisieLongue" hidden></textarea>
+      <div id="blocPieces" hidden>
+        <ul id="niveaux"></ul>
+        <div class="surfaces">
+          <label>Surface <input id="surfH" inputmode="decimal" autocomplete="off" placeholder="m²"></label>
+          <label id="libSurfA">dont sous 1,80 m <input id="surfA" inputmode="decimal" autocomplete="off" placeholder="m²"></label>
+        </div>
+        <div id="frequentes"></div>
+        <div class="titre">Déjà saisi</div>
+        <ul id="piecesListe"></ul>
+        <div class="choixVide" id="piecesVide"></div>
+        <div class="choixN" id="totalPieces"></div>
+        <div class="ligne"><button class="secondaire" id="btnNiveau">Niveau suivant</button><button class="secondaire" id="btnFinPieces">Terminer les pièces</button></div>
+      </div>
       <label class="case" id="blocCase" hidden><input type="checkbox" id="caseV" checked><span id="caseTexte"></span></label>
     </div>
     <div class="carte">
@@ -152,9 +182,14 @@
       c.src = 'adresse.js?t=' + t;
       document.body.appendChild(c);
       c.onload = function () {
+      var d = document.createElement('script');
+      d.src = 'pieces.js?t=' + t;
+      document.body.appendChild(d);
+      d.onload = function () {
       var b = document.createElement('script');
       b.src = 'taskpane.js?t=' + t;
       document.body.appendChild(b);
+      };
       };
     };
     document.body.appendChild(a);

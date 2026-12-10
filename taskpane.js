@@ -3,8 +3,9 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const A = window.Adresse;
+const P = window.Pieces;
 const T = window.Texte;
 
 // Listes de choix : listes.txt du complément (copie publique, conseillers fictifs) en attendant
@@ -74,7 +75,7 @@ function aideCopro(k) {
   return '';
 }
 async function lireTags(ctx) {
-  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO'];
+  const noms = ['TYPE', 'ADRESSE', 'CPVILLE', 'RESIDENCE', 'RESCHOISIE', 'COPRO', 'CONFIG', 'SH'];
   const it = noms.map((n) => { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); return t; });
   await ctx.sync();
   E.tags = {};
@@ -222,6 +223,7 @@ function estNormal(t, i, champs) {
 
 async function remplacerPlage(ctx, f, pos, len, txt) {
   const t = f.text, champs = T.Champs(t);
+  let j;
   if (txt === '') {
     if (len > 0) f.tr.getSubstring(pos, len).text = '';
   } else if (estNormal(t, pos - 1, champs)) {
@@ -230,6 +232,21 @@ async function remplacerPlage(ctx, f, pos, len, txt) {
     f.tr.getSubstring(pos + len, 1).text = txt + t[pos + len];
     await ctx.sync();
     if (len > 0) f.tr.getSubstring(pos, len).text = '';
+  } else if (txt !== '' && (j = voisinParagraphe(t, pos, len, champs)) >= 0) {
+    // voisin ordinaire plus loin dans le paragraphe (« [+ pièce]. ») : sa mise en forme est reprise,
+    // puis les champs réécrits au passage sont remis en vert
+    let a, n;
+    if (j < pos) { a = j; n = pos - j + txt.length; f.tr.getSubstring(j, pos + len - j).text = t.slice(j, pos) + txt; }
+    else {
+      const ajout = txt + t.slice(pos + len, j);
+      f.tr.getSubstring(j, 1).text = ajout + t[j];
+      await ctx.sync();
+      f.tr.getSubstring(pos, j - pos).text = '';
+      a = pos; n = ajout.length;
+    }
+    await ctx.sync();
+    const nt = T.Appliquer(t, { pos, len, txt });
+    for (const c of T.Champs(nt)) if (c.s < a + n && c.e >= a) await surligner(ctx, f, c.s, c.e - c.s + 1);
   } else {
     // aucun voisin ordinaire (champ seul dans son paragraphe) : couleur reprise d'un autre caractère de la forme
     f.tr.getSubstring(pos, len).text = txt;
@@ -238,6 +255,13 @@ async function remplacerPlage(ctx, f, pos, len, txt) {
   }
   await ctx.sync();
   await verifier(ctx, f, T.Appliquer(t, { pos, len, txt }));
+}
+
+// caractère ordinaire le plus proche dans le même paragraphe (à gauche d'abord), -1 s'il n'y en a pas
+function voisinParagraphe(t, pos, len, champs) {
+  for (let i = pos - 1; i >= 0 && !/[\r\n\v\u000b]/.test(t[i]); i--) if (estNormal(t, i, champs)) return i;
+  for (let i = pos + len; i < t.length && !/[\r\n\v\u000b]/.test(t[i]); i++) if (estNormal(t, i, champs)) return i;
+  return -1;
 }
 
 async function commeLeTexte(ctx, f, pos, len, champs) {
@@ -478,6 +502,7 @@ async function suivant() {
     const snap = await instantane(ctx, doc);
     E.pile.push(snap);
     E.champ = c;
+    E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     await lireTags(ctx);
     afficherChamp(doc, c);
     // montrer le champ dans l'avis : sa diapo et sa forme. (Pas le texte du champ : tant que le complément VBA est
@@ -508,7 +533,8 @@ function afficherChamp(doc, c) {
   const total = restants.length + E.faits.length;
   const pct = total ? Math.round(100 * E.faits.length / total) : 100;
   $('hPage').textContent = `Page ${c.page.n} · Votre avis de valeur`;
-  $('hTitre').textContent = T.LibelleChamp(c.lab);
+  const nivNom = c.k === '+ pièce' ? P.NomNiveau(c.forme.text, c.s) : '';
+  $('hTitre').textContent = T.LibelleChamp(c.lab) + (nivNom ? ' · ' + nivNom.charAt(0).toLowerCase() + nivNom.slice(1) : '');
   $('hPctN').textContent = pct + ' %';
   $('hRestants').textContent = `${restants.length} à remplir`;
   $('barre').style.width = pct + '%';
@@ -525,10 +551,14 @@ function afficherChamp(doc, c) {
   if (c.k === 'nombre de lots d’habitation') v = coproAvis(4);
   if (c.k === 'nombre de lots de stationnement') v = coproAvis(5);
   if (c.k === 'adresse') E.adrProp = null;
+  if (c.k === 'niveau') v = P.NiveauParDefaut(P.NumeroNiveau(c.forme.text, c.s), E.tags.CONFIG, E.tags.TYPE === 'appartement');
   if (E.precedente && E.precedente.act === 'ok' && E.precedente.v.trim()) v = E.precedente.v;
   champSaisie().value = v;
   preparerChoix(c.k, v);
   if (c.k === 'adresse') preparerAdresses();
+  $('blocPieces').hidden = !EST_PIECES(c.k);
+  $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : 'Valider ›';
+  if (EST_PIECES(c.k)) preparerPieces(c);
   // date de l'échange : case « recontacté »
   const avecCase = c.k === 'date de l’échange';
   $('blocCase').hidden = !avecCase;
@@ -553,7 +583,8 @@ function afficherChamp(doc, c) {
   $('ensuite').textContent = 'Ensuite → ' + (ens ? T.LibelleChamp(ens.lab) : 'fin de l’avis');
 }
 
-const SANS_LISTE = new Set(['+ pièce', '+ annexe', 'niveau']);   // (pièces : jalon 4)
+const SANS_LISTE = new Set();
+const EST_PIECES = (k) => k === '+ pièce' || k === '+ annexe';
 
 // ---------- liste de choix sous la saisie (une ou plusieurs réponses) ----------
 const CH = { cl: '', opts: [], multi: false, montres: [], cur: -1, sel: new Map() };   // sel : choix coché -> année
@@ -594,7 +625,7 @@ function montrerChoix(filtre) {
       li.appendChild(an);
     }
     li.onmousedown = (ev) => { if (ev.target.tagName !== 'INPUT') ev.preventDefault(); };   // (la saisie garde le focus)
-    li.onclick = () => choisir(i, true);
+    li.onclick = () => { choisir(i, true); if (E.champ && EST_PIECES(E.champ.k)) $('surfH').focus(); };   // (pièce choisie : sa surface)
     li.ondblclick = () => { if (!CH.multi) $('btnValider').click(); };
     if (i === CH.cur) li.classList.add('cur');
     ul.appendChild(li);
@@ -714,8 +745,179 @@ function deplacerAdresse(pas) {
   return true;
 }
 
+// ---------- pièces, annexes et niveaux (Repeteur) ----------
+const PC = { cle: '', ajoutees: 0, ed: 0, confirme: false };
+function preparerPieces(c) {
+  if (PC.cle !== c.forme.cle + '|' + c.k) Object.assign(PC, { cle: c.forme.cle + '|' + c.k, ajoutees: 0, ed: 0, confirme: false });
+  const annexe = c.k === '+ annexe', appart = E.tags.TYPE === 'appartement';
+  const t = c.forme.text;
+  // niveaux (déjà remplis, en cours, annoncés par la configuration)
+  const nv = annexe ? [] : P.ResumeNiveaux(t, c.s, E.tags.CONFIG, appart);
+  $('niveaux').innerHTML = '';
+  if (nv.length > 1) for (const x of nv) {
+    const li = document.createElement('li');
+    li.className = x.etat;
+    li.textContent = x.nom + (x.etat === 'ok' ? ` · ${String(x.total).replace('.', ',')} m²` : x.etat === 'cours' ? ' · en cours' : '');
+    $('niveaux').appendChild(li);
+  }
+  // ce qui est déjà sur la ligne : clic = corriger, ↑ = monter, × = retirer
+  const items = P.Segment(t, c.s).items;
+  const ul = $('piecesListe');
+  ul.innerHTML = '';
+  items.forEach((it, i) => {
+    const li = document.createElement('li');
+    if (PC.ed === i + 1) li.className = 'ed';
+    const a = document.createElement('span'); a.className = 'nom'; a.textContent = it.nom;
+    const b = document.createElement('span'); b.className = 'su'; b.textContent = it.su;
+    const up = document.createElement('button'); up.className = 'mini'; up.textContent = '↑'; up.title = 'Monter';
+    up.disabled = i === 0;
+    up.onclick = (ev) => { ev.stopPropagation(); garde(() => actionPieces('deplacer', i + 1, i)); };
+    const x = document.createElement('button'); x.className = 'mini'; x.textContent = '×'; x.title = 'Retirer';
+    x.onclick = (ev) => { ev.stopPropagation(); garde(() => actionPieces('retirer', i + 1)); };
+    li.append(a, b, up, x);
+    li.onclick = () => corrigerPiece(i + 1, it);
+    ul.appendChild(li);
+  });
+  $('piecesVide').hidden = items.length > 0;
+  $('piecesVide').textContent = annexe ? 'Aucune annexe pour l’instant.' : 'Aucune pièce sur ce niveau pour l’instant.';
+  // boutons d'un clic
+  const h = habitudes();
+  $('frequentes').innerHTML = '';
+  for (const nom of P.Frequentes(LST.listes[c.k], (x) => h[c.k + '|' + x], c.k, appart)) {
+    const b = document.createElement('button'); b.className = 'puce'; b.textContent = '+ ' + nom;
+    b.onclick = () => { $('saisie').value = nom; $('surfH').focus(); };
+    $('frequentes').appendChild(b);
+  }
+  $('libSurfA').hidden = annexe; $('surfA').hidden = annexe;
+  $('surfH').value = ''; $('surfA').value = '';
+  // total des pièces et surface habitable
+  const tot = P.Totaux(E.textes || [t]);
+  const sh = E.tags.SH;
+  $('totalPieces').textContent = annexe ? '' : `Total des pièces : ${String(tot.pieces).replace('.', ',')} m²`
+    + (tot.annexes ? ` (+ ${String(tot.annexes).replace('.', ',')} m² annexes)` : '') + (sh ? `   ·   surface habitable : ${sh} m²` : '');
+  $('btnNiveau').hidden = annexe || /plain-pied/i.test(E.tags.CONFIG);
+  $('btnFinPieces').textContent = annexe ? 'Terminer les annexes' : 'Terminer les pièces';
+  $('saisie').placeholder = annexe ? 'Annexe (ex. : garage 18)' : 'Pièce (ex. : chambre 12,5)';
+}
+function corrigerPiece(i, it) {
+  PC.ed = i;
+  const su = P.SurfacesPiece(it.su);
+  $('saisie').value = P.SansNumero(it.nom);
+  $('surfH').value = su.hab; $('surfA').value = su.utile;
+  [...$('piecesListe').children].forEach((li, j) => li.classList.toggle('ed', j === i - 1));
+  $('btnValider').textContent = 'Corriger ›';
+  $('saisie').focus();
+}
+
+// ajouter, corriger, retirer, déplacer, précédent, niveau suivant, terminer
+async function actionPieces(act, i, j) {
+  const c = E.champ;
+  let nom = $('saisie').value.trim(), hab = $('surfH').value.trim(), utile = $('surfA').value.trim();
+  // « chambre 12,5 » tapé d'un trait : le nom et la surface sont séparés
+  if (nom && !hab) { const x = P.CouperSurface(nom, LST.listes[c.k]); if (x) { nom = x.nom; hab = x.surf; } }
+  if (act === 'ajouter' && !nom) act = 'fin';
+  // (la configuration annonce plus de niveaux : on le dit une fois avant de terminer)
+  if (act === 'fin' && c.k === '+ pièce' && !PC.confirme) {
+    const att = P.NiveauxAttendus(E.tags.CONFIG), n = P.NumeroNiveau(c.forme.text, c.s);
+    if (n < att && (P.Segment(c.forme.text, c.s).items.length || nom)) {
+      PC.confirme = true;
+      message(`Vous avez indiqué « ${E.tags.CONFIG} », mais ${n === 1 ? 'un seul niveau est rempli' : 'seulement ' + n + ' niveaux sont remplis'}. « Niveau suivant » pour le saisir, ou « Terminer les pièces » encore une fois.`);
+      return;
+    }
+  }
+  message('');
+  let fini = false, rappel = '';
+  await PowerPoint.run(async (ctx) => {
+    const doc = await lireAvis(ctx);
+    const f = trouverForme(doc, c.forme.cle);
+    const ch = f && T.ChercherChamp(f.text, 0, c.k);
+    if (!ch) { message('Ce champ a changé dans l’avis.'); return; }
+    let r = { t: f.text, s: ch.s, e: ch.e };
+    const avant = P.Segment(f.text, ch.s).items;
+    // pièce tapée mais pas encore ajoutée : ajoutée avant de changer de niveau ou de terminer
+    if ((act === 'fin' || act === 'niveau') && nom) r = PC.ed ? P.Remplacer(r.t, r.s, r.e, c.k, PC.ed, nom, hab, utile) : P.Ajouter(r.t, r.s, r.e, c.k, nom, hab, utile);
+    if (act === 'ajouter') {
+      if (PC.ed) { r = P.Remplacer(r.t, r.s, r.e, c.k, PC.ed, nom, hab, utile); rappel = 'Corrigé : ' + nom; }
+      else { r = P.Ajouter(r.t, r.s, r.e, c.k, nom, hab, utile); PC.ajoutees++; rappel = (c.k === '+ annexe' ? 'Annexe ajoutée : ' : 'Pièce ajoutée : ') + nom; }
+      noterHabitude(c.k, P.SansNumero(nom));
+    } else if (act === 'retirer') {
+      r = P.Modifier(r.t, r.s, r.e, c.k, i, 0); rappel = 'Retiré : ' + avant[i - 1].nom;
+      if (PC.ajoutees > 0) PC.ajoutees--;
+    } else if (act === 'deplacer') {
+      r = P.Modifier(r.t, r.s, r.e, c.k, i, j); rappel = 'Déplacé : ' + avant[i - 1].nom;
+    } else if (act === 'precedent') {
+      const der = avant[avant.length - 1];
+      r = P.Modifier(r.t, r.s, r.e, c.k, avant.length, 0);
+      PC.ajoutees--;
+      const su = P.SurfacesPiece(der.su);
+      nom = P.SansNumero(der.nom); hab = su.hab; utile = su.utile;
+      rappel = (c.k === '+ annexe' ? 'Annexe' : 'Pièce') + ' retirée pour correction : ' + der.nom;
+    } else if (act === 'niveau') {
+      const nv = P.NouveauNiveau(r.t, r.s, r.e);
+      if (!nv) { message('Ajoutez d’abord au moins une pièce sur ce niveau.'); return; }
+      r = { t: nv.t };
+      fini = true; rappel = 'Pièces : niveau terminé';
+    } else if (act === 'fin') {
+      r = { t: P.FinListe(r.t, r.s, r.e) };
+      fini = true; rappel = (c.k === '+ annexe' ? 'Annexes' : 'Pièces') + ' : terminées';
+    }
+    if (fini) {
+      // (« Précédent » depuis le champ suivant : on retrouve les pièces saisies)
+      E.pile[E.pile.length - 1] = await instantane(ctx, doc);
+    }
+    await ecrire(ctx, f, r.t);
+    // surface annexe dans la description (« et de 4,20 m² de surface annexe »)
+    const textes = doc.flatMap((p) => p.formes.map((g) => (g === f ? r.t : g.text)));
+    const tot = P.Totaux(textes).annexes;
+    for (const p of doc) for (const g of p.formes) {
+      if (!g.text || g.text.indexOf('surface habitable de ') < 0) continue;
+      const nt = P.SurfaceAnnexe(g === f ? f.text : g.text, tot);
+      if (nt !== g.text) await ecrire(ctx, g, nt);
+      break;
+    }
+  });
+  if (rappel) E.dernier = rappel;
+  PC.ed = 0; PC.confirme = false;
+  if (fini) {
+    E.faits.push({ page: c.page.n, lab: T.LibelleChamp(c.lab), v: rappel.split(' : ')[1] || '' });
+    PC.cle = '';
+    E.sig = '';
+    return suivant();
+  }
+  await rafraichirPieces();
+  $('saisie').value = act === 'precedent' ? nom : '';
+  $('surfH').value = act === 'precedent' ? hab : ''; $('surfA').value = act === 'precedent' ? utile : '';
+  $('saisie').focus();
+}
+// écrit le nouveau texte d'une forme (paragraphe par paragraphe), puis remet les champs en vert
+async function ecrire(ctx, f, nt) {
+  const ops = P.Ecarts(f.text, nt);
+  if (!ops.length) return;
+  await executer(ctx, f, ops);
+  for (const x of T.Champs(f.text)) await surligner(ctx, f, x.s, x.e - x.s + 1);
+}
+// le champ des pièces après une modification : relu, panneau redessiné
+async function rafraichirPieces() {
+  await PowerPoint.run(async (ctx) => {
+    const doc = await lireAvis(ctx);
+    E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
+    const f = trouverForme(doc, E.champ.forme.cle);
+    const ch = f && T.ChercherChamp(f.text, 0, E.champ.k);
+    if (!ch) return;
+    Object.assign(E.champ, { forme: f, s: ch.s, e: ch.e });
+    await lireTags(ctx);
+    $('rappel').textContent = E.dernier;
+    preparerChoix(E.champ.k, '');
+    preparerPieces(E.champ);
+    $('btnValider').textContent = 'Ajouter ›';
+    $('btnPrecedent').disabled = E.pile.length < 2 && PC.ajoutees === 0;
+  });
+}
+
 function aideDe(k) {
-  if (SANS_LISTE.has(k)) return 'La saisie guidée des pièces arrive à l’étape 4 du portage. Pour l’instant : « Passer », ou tapez le texte tel qu’il doit paraître.';
+  if (k === '+ annexe') return 'Choisissez l’annexe (ou tapez-la), sa surface si besoin, puis Entrée. « Terminer les annexes » quand la liste est complète.';
+  if (k === '+ pièce') return 'Tapez la pièce et sa surface d’un trait (« chambre 12,5 ») puis Entrée, ou choisissez-la dans la liste. '
+    + (/plain-pied/i.test(E.tags.CONFIG) ? '' : '« Niveau suivant » pour l’étage, ') + '« Terminer les pièces » quand tout est saisi.';
   if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone et son e-mail suivent tout seuls. (Conseillers fictifs en attendant les données de l’agence.)';
   if (k === 'adresse') return E.tags.TYPE === 'appartement'
     ? 'Numéro et rue (ex. : 12 allée des Pins), ou le nom de la résidence. Cliquez une proposition : le code postal et la ville suivent tout seuls.'
@@ -769,6 +971,7 @@ async function aller(r) {
 async function repondre(act) {
   const c = E.champ;
   if (!c) return;
+  if (EST_PIECES(c.k) && act === 'ok') return actionPieces('ajouter');
   const v = champSaisie().value;
   const caseV = $('caseV').checked;
   E.pile[E.pile.length - 1].reponse = { act, v, caseV };
@@ -826,6 +1029,8 @@ async function repondre(act) {
 }
 
 async function precedent() {
+  // pièces ajoutées à ce champ : « Précédent » retire seulement la dernière et la remet dans les cases
+  if (E.champ && EST_PIECES(E.champ.k) && PC.ajoutees > 0) return actionPieces('precedent');
   if (E.pile.length < 2) return;
   E.pile.pop();
   const snap = E.pile.pop();
@@ -904,6 +1109,9 @@ Office.onReady(async (info) => {
   $('btnPasser').onclick = () => garde(() => repondre('passer'));
   $('btnPrecedent').onclick = () => garde(precedent);
   $('btnArreter').onclick = arreter;
+  $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
+  $('btnFinPieces').onclick = () => garde(() => actionPieces('fin'));
+  for (const id of ['surfH', 'surfA']) $(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
   $('saisie').addEventListener('keydown', (ev) => {
     if (E.champ && E.champ.k === 'adresse') {
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { if (deplacerAdresse(ev.key === 'ArrowDown' ? 1 : -1)) ev.preventDefault(); return; }
@@ -952,7 +1160,12 @@ const SCENARIO = {
   'constructeur': [['precedent'], ['ok', 'Maisons Essai']],
   'surface habitable': [['ok', '4,2 x 30']],
   'surface du terrain': [['ok', '850']],
-  'configuration': [['ok', 'de plain-pied']],
+  'configuration': [['liste', 'à étage']],
+  'niveau': [['ok', ''], ['ok', '']],
+  // pièces : [nom, surface, sous 1,80 m] ; 'precedent' retire la dernière et la remet dans les cases
+  '+ pièce': [['pieces', [['séjour 32'], ['cuisine', '4,2 x 3'], ['chambre', '12'], ['WC'], 'precedent', ['WC']], 'niveau'],
+    ['pieces', [['chambre', '11,5', '3,2'], ['chambre 10'], ['salle d’eau', '4']], 'fin']],
+  '+ annexe': [['pieces', [['garage 18'], ['terrasse']], 'fin']],
   'niveau des prestations': [['ok', 'de bonne qualité']],
   'menuiseries': [['coche', ['PVC', 'aluminium']]],
   'vitrage': [['liste', 'double']],
@@ -971,6 +1184,8 @@ const SCENARIO_APPART = {
   'complément d’adresse': [['ok', 'bât A, 3e étage']],
   'type d’appartement': [['liste', 't3']],
   'année de l’immeuble': [['ok', '1972']],
+  '+ pièce': [['pieces', [['entrée'], ['séjour 28,4'], ['cuisine 4 x 2,5'], ['chambre', '11'], ['chambre', '10,2'], ['salle de bains 4,5']], 'fin']],
+  '+ annexe': [['pieces', [['balcon 6'], ['cave n° 12'], ['parking couvert']], 'fin']],
 };
 async function essaiAuto() {
   if (await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'ESSAI_FAIT')) !== '')) { log('Essai automatique déjà joué sur ce fichier.'); return; }
@@ -995,6 +1210,16 @@ async function essaiAuto() {
       log(`Essai : adresse « ${r[1]} » -> ${AD.props.map((p) => (p.nom ? p.nom + ' · ' : '') + p.rue + ' / ' + p.cpv).join(' ; ') || $('choixVide').textContent}`);
       if (AD.props[r[2]]) { await choisirAdresse(r[2]); continue; }
       r[0] = 'ok';
+    }
+    if (r[0] === 'pieces') {
+      for (const x of r[1]) {
+        if (x === 'precedent') { await garde(precedent); log(`Essai : Précédent dans les pièces -> « ${$('saisie').value} » remis dans la case`); $('saisie').value = ''; continue; }
+        $('saisie').value = x[0]; $('surfH').value = x[1] || ''; $('surfA').value = x[2] || '';
+        await garde(() => actionPieces('ajouter'));
+      }
+      log(`Essai : ${k} -> ${P.Segment(E.champ.forme.text, E.champ.s).items.map((it) => it.nom + (it.su ? ' (' + it.su + ')' : '')).join(' ; ')} -> ${r[2]}`);
+      await garde(() => actionPieces(r[2]));
+      continue;
     }
     if (r[0] === 'liste') {
       // comme à la main : on tape le début, la flèche prend le premier choix montré
