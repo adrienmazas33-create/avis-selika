@@ -16,16 +16,11 @@ Conseillère TEST | 06.00.00.00.02 | test@exemple.fr | F
 ; Nom | téléphone | email | H ou F
 
 [civilité]
-Monsieur
 Madame
-Monsieur et Madame
+Monsieur
 Madame et Monsieur
-Madame, Monsieur
-Mesdames
-Messieurs
 Indivision
 Succession
-
 [code postal et ville]
 33120  ARCACHON
 33260  LA TESTE DE BUCH
@@ -81,19 +76,8 @@ Au niveau intermédiaire
 
 ; ---------- appartements ----------
 [type d’appartement]
-de type studio
-de type 1
-de type 2
-de type 3
-de type 4
-de type 5
-de type 6
-en duplex de type 2
-en duplex de type 3
-en duplex de type 4
-en duplex de type 5
-en triplex
-
+de type
+en duplex de type
 [étage]
 au rez-de-chaussée
 au rez-de-jardin
@@ -109,15 +93,10 @@ en attique
 [immeuble]
 un immeuble de type résidence
 une résidence de standing
-une résidence récente
-une résidence avec piscine
 une résidence services
-un immeuble ancien
-un immeuble de centre-ville
 une villa divisée en appartements
-une villa arcachonnaise divisée en appartements
 
-[exposition]
+[exposition] (plusieurs)
 exposé nord
 exposé nord-est
 exposé est
@@ -126,8 +105,6 @@ exposé sud
 exposé sud-ouest
 exposé ouest
 exposé nord-ouest
-traversant est-ouest
-traversant nord-sud
 
 [vue]
 avec vue bassin
@@ -153,12 +130,10 @@ portail électrique
 
 [+ pièce]
 Entrée
-Hall d’entrée
 Séjour
 Salon
 Salle à manger
 Séjour avec cuisine ouverte
-Pièce de vie
 Cuisine
 Arrière-cuisine
 Cellier
@@ -171,64 +146,32 @@ Salle d’eau
 Salle de bains
 WC
 Dégagement
-Couloir
 Palier
-Placard
 Mezzanine
 Véranda
-Salle de jeux
-Lingerie
-Pièce principale
-Hall
-Rangement
-Penderie
-Chaufferie
-Coin cabine
-Boudoir
-Salon d’été
-Cage d’escalier
-Débarras
+Placard
 
 [+ annexe]
 garage
 garage double
-abri voiture
 carport
-places de stationnement
+parking couvert
+parking aérien
+box
 terrasse
 terrasse couverte
 balcon
+loggia
+jardin privatif
 abri de jardin
-cabane
 atelier
 dépendance
 studio indépendant
-local technique
-chaufferie
 cave
-grenier
-cour
-jardin
+cave n°
+cellier
 piscine
 pool house
-buanderie
-cellier
-débarras
-cabanon
-remise
-véranda
--- Appartement
-loggia
-loggia fermée
-balcon filant
-jardin privatif
-parking aérien
-parking couvert
-place de parking n°
-box
-cellier
-cave n°
-local à vélos
 
 [niveau des prestations]
 luxueuses
@@ -256,34 +199,18 @@ avec triple vitrage
 [volets] (plusieurs)
 roulants électriques
 roulants manuels
-battants en bois
-battants en PVC
-battants en aluminium
 persiennes
 battants
-roulants électriques dans le séjour et manuels ailleurs
 
 [chauffage] (plusieurs)
 électrique
 au gaz
-au gaz par chaudière à condensation
-au gaz par chaudière
-électrique par convecteurs
-électrique par radiateurs à inertie
-par pompe à chaleur air / eau
-par pompe à chaleur air / air
-au fioul
-par plancher chauffant
-par radiateurs en fonte
-par poêle à bois
-par poêle à granulés
-par insert bois
-collectif
-individuel au gaz
-électrique récent
-par radiateurs électriques
-au sol
 par climatisation réversible
+au sol
+par pompe à chaleur
+par poêle
+individuel
+collectif
 
 [eau chaude]
 cumulus
@@ -309,9 +236,7 @@ récente
 
 [sols] (plusieurs)
 carrelage
-carrelage imitation parquet
 parquet massif
-parquet contrecollé
 parquet flottant
 plancher pitchpin
 tomettes
@@ -328,8 +253,6 @@ lino
 aménagée
 moderne
 haut de gamme
-ouverte sur le séjour
-indépendante
 ancienne
 à rafraîchir
 
@@ -510,25 +433,15 @@ du Teich
 
 [à proximité] (plusieurs)
 des commerces
-des plages
 de la plage
-du Bassin
-de la gare
 des écoles
 du centre-ville
+de la gare
 du port
 de la forêt
 du golf
-du lac
-du marché
-de toutes commodités
-du port d’Arcachon
-de la plage d’Eyrac
-de la plage Pereire
 du parc Mauresque
 de la dune du Pilat
-des commodités
-du golf d’Arcachon
 
 [repère]
 des plages

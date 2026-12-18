@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.9.0';
+const VERSION = '0.16.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -35,20 +35,36 @@ async function chargerListes() {
 // Registre des copropriétés : donnée de l'agence, jamais dans le dépôt public. Lu à l'adresse privée
 // (localStorage « avisRegistreURL », SharePoint au jalon 5) ou, en essai local, dans prive/coproprietes.txt.
 let REG = null;
+// Le registre est refait chaque mois par le panneau, d'après internet (registre.js) : la copie du poste
+// (localStorage « avisRegistre ») sert tant qu'elle est plus récente que le fichier de l'agence.
+const REG_JOURS = 30;
 async function chargerRegistre() {
-  const t = await texteAgence('Coproprietes du Bassin.txt');
-  if (t) { REG = A.LireRegistre(t); log(`Registre des copropriétés : ${REG.lignes.length} lignes (SharePoint de l’agence)`); return; }
-  const urls = [localStorage.getItem('avisRegistreURL'), 'prive/coproprietes.txt?t=' + Date.now()].filter(Boolean);
-  for (const u of urls) {
-    try {
-      const r = await fetch(u, { cache: 'no-store' });
-      if (!r.ok) continue;
-      REG = A.LireRegistre(await r.text());
-      log(`Registre des copropriétés : ${REG.lignes.length} lignes`);
-      return;
-    } catch (e) { /* (pas de registre : les résidences viennent du poste et de la liste de l'agence) */ }
+  let t = '', src = '';
+  try { t = await texteAgence('Coproprietes du Bassin.txt') || ''; if (t) src = 'SharePoint de l’agence'; } catch (e) { /* (hors connexion) */ }
+  if (!t) {
+    const urls = [localStorage.getItem('avisRegistreURL'), 'prive/coproprietes.txt?t=' + Date.now()].filter(Boolean);
+    for (const u of urls) {
+      try { const r = await fetch(u, { cache: 'no-store' }); if (r.ok) { t = await r.text(); src = u.split('?')[0]; break; } } catch (e) { /* (suivante) */ }
+    }
   }
-  log('Registre des copropriétés : absent (données de l’agence à brancher)');
+  const poste = localStorage.getItem('avisRegistre') || '';
+  const date = x => (window.Registre && x && Registre.DateExtrait(x)) || null;
+  if (poste && (!t || (date(poste) || 0) > (date(t) || 0))) { t = poste; src = 'mis à jour sur ce poste'; }
+  if (t) { REG = A.LireRegistre(t); log(`Registre des copropriétés : ${REG.lignes.length} lignes (${src}, extrait du ${(date(t) || new Date(0)).toLocaleDateString('fr-FR')})`); }
+  else log('Registre des copropriétés : absent');
+  const d = date(t);
+  if (!E.essai && window.Registre && (!d || Date.now() - d > REG_JOURS * 864e5)) majRegistre();   // (en arrière-plan)
+}
+async function majRegistre() {
+  if (majRegistre.enCours) return;
+  majRegistre.enCours = true;
+  try {
+    const t = await Registre.Construire();
+    try { localStorage.setItem('avisRegistre', t); } catch (e) { /* (place) */ }
+    REG = A.LireRegistre(t);
+    log(`Registre des copropriétés mis à jour : ${REG.lignes.length} lignes`);
+  } catch (e) { log('Registre des copropriétés : mise à jour impossible (' + e.message + '), le précédent reste utilisé'); }
+  finally { majRegistre.enCours = false; }
 }
 // Résidences apprises par ce poste (adresses absentes du registre)
 function posteResidences() { try { return JSON.parse(localStorage.getItem('avisResidences') || '{}'); } catch (e) { return {}; } }
@@ -129,7 +145,7 @@ async function ecrireJournal() {
     await ctx.sync();
   });
 }
-function message(t) { $('message').textContent = t || ''; $('message').hidden = !t; }
+function message(t) { $('message').textContent = t || ''; $('message').hidden = !t; if (t) { const m = document.querySelector('main'); if (m) m.scrollTop = 0; } }
 
 async function garde(f) {
   document.body.classList.add('occupe');
@@ -400,7 +416,55 @@ async function consequences(ctx, k, v) {
     else await sansNiveaux(ctx);
     await ctx.sync();
   }
+  if (k === 'à proximité') await poserReperes(ctx, T.ReperesDe(v));
   if (T.EstPartout(k)) await remplirPartout(ctx, k, v);
+}
+
+// Lieux cochés « à proximité » (« des commerces, des plages et du port ») : un par ligne « Distance [repère] : … »,
+// dans l'ordre ; il ne reste qu'à taper les distances. Les lignes en trop restent à remplir (ou à retirer).
+async function poserReperes(ctx, lieux) {
+  if (!lieux.length) return;
+  const doc = await lireAvis(ctx);
+  // plus de lieux que de lignes « Distance … » : la dernière ligne est recopiée autant de fois que nécessaire
+  const avec = [];
+  for (const p of doc) for (const f of p.formes) if (f.text) for (const c of T.Champs(f.text)) if (/^\[rep[eè]re\]$/i.test(f.text.slice(c.s, c.e + 1))) avec.push(f);
+  const manque = lieux.length - avec.length;
+  if (manque > 0 && avec.length) {
+    const f = avec[avec.length - 1];
+    const c = [...T.Champs(f.text)].filter((x) => /^\[rep[eè]re\]$/i.test(f.text.slice(x.s, x.e + 1))).pop();
+    let a = c.s, b = c.e;
+    while (a > 0 && !/[\r\n]/.test(f.text[a - 1])) a--;
+    while (b < f.text.length - 1 && !/[\r\n]/.test(f.text[b + 1])) b++;
+    const ligne = f.text.slice(a, b + 1), sep = /\r/.test(f.text) ? '\r' : '\n';
+    await executer(ctx, f, [{ pos: b + 1, len: 0, txt: (sep + ligne).repeat(manque) }]);
+    for (const x of T.Champs(f.text)) if (x.s > b) await surligner(ctx, f, x.s, x.e - x.s + 1);
+    log(`Lignes de distance ajoutées : ${manque}`);
+  }
+  let i = 0;
+  for (const p of doc) for (const f of p.formes) {
+    if (!f.text) continue;
+    let pos = 0, c;
+    while (i < lieux.length && (c = T.ChercherChamp(f.text, pos, 'repère'))) {
+      const lab = f.text.slice(c.s + 1, c.e);
+      const r = T.OperationsPoser(f.text, c.s, c.e, 'repère', lieux[i++]);
+      await executer(ctx, f, r.ops);
+      await noterEntree(ctx, f, 'repère', lab, r.valeur);
+      pos = c.s + r.valeur.length;
+    }
+  }
+  if (i) log(`Repères posés depuis « à proximité » : ${lieux.slice(0, i).join(', ')}`);
+  // autant de lignes « Distance … » que de lieux choisis : les lignes en trop sont retirées
+  let n = 0;
+  for (const p of doc) for (const f of p.formes) {
+    let c;
+    while (f.text && (c = T.ChercherChamp(f.text, 0, 'repère'))) {
+      const avant = f.text;
+      await executer(ctx, f, T.RetirerPhrase(f.text, c.s, c.e));
+      if (f.text === avant) break;
+      n++;
+    }
+  }
+  if (n) log(`Lignes de distance en trop retirées : ${n}`);
 }
 
 // « Votre conseiller » / « Votre conseillère » selon la liste (H ou F)
@@ -499,6 +563,18 @@ function vue(nom) {
   for (const v of ['vAccueil', 'vChamp', 'vFin', 'vRelecture']) $(v).hidden = v !== nom;
   $('pied').hidden = nom !== 'vChamp';
   $('hPct').hidden = nom === 'vAccueil';
+  // (version épurée : pages ‹ n › et menu ⋯ pendant le remplissage ; le bandeau de l'agence seulement à l'accueil)
+  $('navPages').hidden = $('btnMenu').hidden = nom !== 'vChamp';
+  $('hPage').hidden = nom === 'vChamp';
+  $('bandeauAgence').hidden = nom !== 'vAccueil' || connecteAgence();
+  if (nom !== 'vChamp') ouvrirMenu(false);
+}
+function connecteAgence() { const ag = AG(); return !!(ag && ag.connecte()); }
+function ouvrirMenu(oui) {
+  $('menu').hidden = !oui;
+  $('btnMenu').classList.toggle('ouvert', oui);
+  $('btnConnexionMenu').hidden = connecteAgence();
+  if (oui) document.querySelector('main').scrollTop = 0;
 }
 
 async function suivant() {
@@ -523,6 +599,7 @@ async function suivant() {
     // montrer le champ dans l'avis : sa diapo et sa forme. (Pas le texte du champ : tant que le complément VBA est
     // installé, un champ sélectionné ouvre aussi sa fenêtre.)
     try {
+      SEL.ignorerJusqu = Date.now() + 1500;
       ctx.presentation.setSelectedSlides([c.page.id]);
       await ctx.sync();
       ctx.presentation.slides.getItem(c.page.id).setSelectedShapes([c.forme.cle.split('/')[1]]);
@@ -539,6 +616,82 @@ async function suivant() {
   }
 }
 
+// ---------- style C : icône de chaque question, étapes (une par page) ----------
+const ICONES_CHAMPS = [
+  [/client|civilit/, 'user'], [/adresse|code postal|résidence/, 'map-pin'], [/conseiller/, 'id-badge-2'], [/date/, 'calendar'],
+  [/photo/, 'camera'], [/type d’appartement|villa ou maison|type de bien|configuration/, 'home-2'], [/étage|niveau/, 'stairs'],
+  [/immeuble|lots|copropriété|parties communes/, 'building-community'], [/année/, 'calendar'], [/surface|terrain/, 'ruler-2'],
+  [/\+ pièce/, 'door'], [/\+ annexe/, 'car'], [/exposition/, 'sun'], [/vue/, 'eye'], [/menuiseries|vitrage|volets/, 'window'],
+  [/chauffage|cheminée|poêle/, 'flame'], [/isolation/, 'home-cog'], [/sols/, 'layout-grid'], [/cuisine/, 'tools-kitchen-2'],
+  [/pièces d’eau/, 'bath'], [/piscine/, 'pool'], [/équipements|prestations|travaux/, 'tool'], [/état|peintures|couverture|façades/, 'checks'],
+  [/proximité|quartier|environnement/, 'map-2'], [/distance|repère/, 'walk'], [/prix/, 'currency-euro'],
+];
+function iconeDe(k) { for (const [re, ic] of ICONES_CHAMPS) if (re.test(k)) return ic; return 'pencil'; }
+function titreIcone(ic) { $('hIcone').innerHTML = window.Icone ? Icone(ic, 18) : ''; }
+// une barre par page de l'avis : faite, en cours, à venir
+function majEtapes(doc, pageN, restants) {
+  const d = $('etapesC');
+  if (!doc) { d.innerHTML = ''; return; }
+  const reste = new Set((restants || []).map((r) => r.page.n));
+  // seulement les pages qui ont des champs à remplir (les pages de texte fixe ne comptent pas)
+  E.pagesC = new Set([...(E.pagesC || []), ...reste, ...E.faits.map((x) => x.page)]);
+  $('etapeNom').textContent = pageN ? nomPage(doc.find((p) => p.n === pageN)) : '';
+  d.innerHTML = doc.filter((p) => E.pagesC.has(p.n))
+    .map((p) => `<span class="${p.n === pageN ? 'ici' : !reste.has(p.n) ? 'fait' : ''}" title="Page ${p.n}"></span>`).join('');
+}
+
+// nom de la partie : le titre en haut de la page (« Description », « Environnement »…)
+function nomPage(p) {
+  if (!p || !p.formes) return '';
+  for (const f of p.formes) {
+    const t = (f.text || '').trim();
+    if (t && t.length <= 40 && !/[\[\]\r\n\v]/.test(t) && !/sélika|immobilier/i.test(t)) return t;
+  }
+  return '';
+}
+// petite entrée en douceur quand la question change
+function animer(el) { if (!el) return; el.classList.remove('entre'); void el.offsetWidth; el.classList.add('entre'); }
+
+// ---------- prix du quartier (ventes DVF autour du bien) : une aide pour le conseiller, rien n'est écrit dans l'avis ----------
+const QU = { cle: '', res: null, ouvert: false };
+const euros = (n) => Math.round(n).toLocaleString('fr-FR').replace(/\s/g, ' ');
+async function montrerQuartier(oui) {
+  const d = $('prixQuartier');
+  if (!d) return;
+  d.hidden = !oui || E.essai || !window.Quartier;
+  if (d.hidden) return;
+  const adr = [E.tags.ADRESSE, E.tags.CPVILLE].filter((x) => x && !/[\[\]]/.test(x)).join(' ');
+  const type = E.tags.TYPE === 'appartement' ? 'appartement' : 'maison';
+  const sh = parseFloat(String(E.tags.SH || '').replace(/\s/g, '').replace(',', '.'));
+  if (!adr) { d.innerHTML = '<span class="qGris">Prix du quartier : l’adresse du bien n’est pas encore remplie.</span>'; return; }
+  const cle = [adr, type, sh].join('|');
+  if (QU.cle !== cle) {
+    QU.cle = cle; QU.res = null;
+    d.innerHTML = '<span class="qGris">Recherche des ventes proches…</span>';
+    try { QU.res = await Quartier.Quartier(adr, type, sh); }
+    catch (e) { QU.res = { erreur: e.message }; log('Prix du quartier : ' + e.message, true); }
+    if (QU.cle !== cle) return;
+  }
+  dessinerQuartier();
+}
+function dessinerQuartier() {
+  const d = $('prixQuartier'), r = QU.res;
+  if (!r) return;
+  if (r.erreur) { d.innerHTML = '<span class="qGris">Prix du quartier indisponible pour le moment.</span>'; return; }
+  const genre = r.type === 'appartement' ? 'appartements' : 'maisons';
+  if (!r.mediane) { d.innerHTML = `<span class="qGris">Trop peu de ventes de ${genre} à moins de ${r.rayon} m pour donner un prix.</span>`; return; }
+  const an = (x) => x.slice(0, 4);
+  let h = `<div class="qTete">${window.Icone ? Icone('map-pin', 16) : ''}<span>${r.n} ventes d’${genre}${r.proches ? ' de taille proche' : ''} à moins de ${r.rayon} m, depuis ${an(r.depuis)}</span></div>`
+    + `<div class="qPrix"><b>${euros(r.mediane)} €/m²</b><small>prix médian (la moitié entre ${euros(r.bas)} et ${euros(r.haut)})</small></div>`;
+  if (r.estimation) h += `<div class="qEstim">Pour ${String(E.tags.SH).replace('.', ',')} m² : environ <b>${euros(r.estimation)} €</b></div>`;
+  if (QU.ouvert) h += '<ul class="qListe">' + r.recentes.map((v) =>
+    `<li><span>${v.date.slice(8, 10)}/${v.date.slice(5, 7)}/${an(v.date)}</span><span>${euros(v.surface)} m²</span><span>${euros(v.prix)} €</span><span>${euros(v.m2)} €/m²</span></li>`).join('') + '</ul>';
+  h += `<button class="lien qPlus">${QU.ouvert ? 'Masquer les ventes' : 'Voir les dernières ventes'}</button>`
+    + '<div class="qSource">Source : DVF (ventes enregistrées), Cerema. Repère indicatif, sans l’état ni la vue du bien.</div>';
+  d.innerHTML = h;
+  d.querySelector('.qPlus').onclick = () => { QU.ouvert = !QU.ouvert; dessinerQuartier(); };
+}
+
 function champSaisie() { return E.champ && E.champ.k.startsWith('autres') ? $('saisieLongue') : $('saisie'); }
 
 function afficherChamp(doc, c) {
@@ -548,13 +701,28 @@ function afficherChamp(doc, c) {
   const total = restants.length + E.faits.length;
   const pct = total ? Math.round(100 * E.faits.length / total) : 100;
   $('hPage').textContent = `Page ${c.page.n} · Votre avis de valeur`;
+  ouvrirMenu(false);
+  // ‹ n › : page précédente / suivante qui a encore des champs à remplir
+  const pagesR = [...new Set(restants.map((r) => r.page.n))];
+  const prec = restants.filter((r) => r.page.n < c.page.n).pop();
+  const suiv = restants.find((r) => r.page.n > c.page.n);
+  const avant = prec && restants.find((r) => r.page.n === prec.page.n);
+  $('btnPageN').textContent = 'p. ' + c.page.n;
+  $('btnPageN').title = `${pagesR.length} page${pagesR.length > 1 ? 's' : ''} à compléter : toutes les pages`;
+  $('btnPagePrec').disabled = !avant; $('btnPageSuiv').disabled = !suiv;
+  $('btnPagePrec').onclick = () => avant && garde(() => aller(avant));
+  $('btnPageSuiv').onclick = () => suiv && garde(() => aller(suiv));
   const nivNom = c.k === '+ pièce' ? P.NomNiveau(c.forme.text, c.s) : '';
+  titreIcone(c.photo ? 'camera' : iconeDe(c.k));
+  animer(document.querySelector('#vChamp .carte'));
+  majEtapes(doc, c.page.n, restants);
   $('hTitre').textContent = T.LibelleChamp(c.lab) + (nivNom ? ' · ' + nivNom.charAt(0).toLowerCase() + nivNom.slice(1) : '');
   $('hPctN').textContent = pct + ' %';
   $('hRestants').textContent = `${restants.length} à remplir`;
   $('barre').style.width = pct + '%';
   $('rappel').textContent = E.dernier;
   $('aide').textContent = aideDe(c.k);
+  $('aide').hidden = !$('aide').textContent;
   const ph = c.photo ? '' : T.PhraseContexte(c.forme.text, c.s, c.e);
   $('phrase').textContent = ph;
   $('blocPhrase').hidden = !ph;
@@ -573,16 +741,19 @@ function afficherChamp(doc, c) {
   champSaisie().value = v;
   preparerChoix(c.k, v);
   if (c.k === 'adresse') preparerAdresses();
+  if (!champSaisie().placeholder) champSaisie().placeholder = indiceDe(c.k);
+  montrerQuartier(c.k === 'prix bas' || c.k === 'prix haut');
   $('blocPieces').hidden = !EST_PIECES(c.k);
+  if (!EST_PIECES(c.k)) $('vChamp').classList.remove('modePieces');
   $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : c.photo ? 'Insérer la photo ›' : 'Valider ›';
   if (EST_PIECES(c.k)) preparerPieces(c);
   // date de l'échange : case « recontacté »
   const avecCase = c.k === 'date de l’échange';
   $('blocCase').hidden = !avecCase;
-  $('caseTexte').textContent = 'Le client a accepté d’être recontacté (sinon ce paragraphe est retiré)';
+  $('caseTexte').textContent = 'Client d’accord pour être recontacté';
   $('caseV').checked = !(E.precedente && E.precedente.act === 'ok' && E.precedente.caseV === false);
   E.precedente = null;
-  $('btnPrecedent').disabled = E.pile.length < 2;
+  $('btnPrecedent').disabled = E.pile.length < 2 && !(EST_PIECES(c.k) && piecesSurLaLigne());
   // sur cette page : champs faits, celui-ci, ceux qui restent
   const ul = $('surPage');
   ul.innerHTML = '';
@@ -596,6 +767,21 @@ function afficherChamp(doc, c) {
     ul.appendChild(li);
   }
   $('surPageN').textContent = `${ici.length + 1} / ${ici.length + reste.length}`;
+  // les autres pages qui ont encore des champs : un clic va au premier
+  const pg = $('autresPages');
+  if (pg) {
+  pg.innerHTML = '';
+  const parPage = new Map();
+  for (const r of restants) if (r.page.n !== c.page.n) { const x = parPage.get(r.page.n); if (x) x.n++; else parPage.set(r.page.n, { r, n: 1 }); }
+  for (const [n, x] of parPage) {
+    const b = document.createElement('button'); b.className = 'puce';
+    b.innerHTML = `<b>Page ${n}</b> · ${x.n}`;
+    b.title = `${x.n} champ${x.n > 1 ? 's' : ''} à remplir, à commencer par « ${T.LibelleChamp(x.r.lab)} »`;
+    b.onclick = () => garde(() => aller(x.r));
+    pg.appendChild(b);
+  }
+  pg.parentElement.hidden = !parPage.size;
+  }
   const ens = prochain(doc, { iSl: c.iSl, iSh: c.iSh, saut: c.saut + 1 });
   $('ensuite').textContent = 'Ensuite → ' + (ens ? T.LibelleChamp(ens.lab) : 'fin de l’avis');
 }
@@ -608,21 +794,107 @@ const CH = { cl: '', opts: [], multi: false, montres: [], cur: -1, sel: new Map(
 
 function preparerChoix(k, v) {
   const cl = SANS_LISTE.has(k) ? '' : T.CleListe(k);
-  const base = cl && LST.listes[cl];
+  let base = cl && LST.listes[cl];
+  // une seule salle d'eau ou de bains : les choix au singulier (« moderne », « rénovée »)
+  if (cl === 'pièces d’eau' && base && unePieceDeau()) base = base.map((o) => (T.EstTitre(o) ? o : T.Singulier(o)));
+  // étage : les étages numérotés de la liste deviennent une rangée de numéros (immeubles jusqu'à 10 étages et plus)
+  // choix numérotés en rangées de numéros : étages (1 à 10), « de type … » (1 à 6), « en duplex de type … » (2 à 6)
+  const rangees = [];
+  if (base && cl === 'étage' && base.some((o) => T.NumeroEtage(o))) {
+    base = base.filter((o) => !T.NumeroEtage(o));
+    rangees.push({ lib: '', de: 1, a: 10, texte: T.Etage, astuce: 'Plus haut : tapez-le (ex. : 12)' });
+  }
+  if (base && base.some((o) => T.AvecNumero(o))) {
+    for (const o of base.filter((x) => T.AvecNumero(x))) {
+      const t = T.SansDetail(o), duplex = /duplex|triplex/.test(t);
+      rangees.push({ lib: T.Maj1(t.replace(/\s*de type$/, '') || 'Type') + (duplex ? ', type' : ''), de: duplex ? 2 : 1, a: 6, texte: (n) => t + ' ' + n });
+    }
+    base = base.filter((o) => !T.AvecNumero(o));
+  }
+  preparerNumeros(rangees, v);
   CH.cl = base ? cl : '';
   CH.multi = !!base && LST.multi.has(cl);
   const h = habitudes();
-  CH.opts = base ? T.AvecHabitudes(base, (x) => h[cl + '|' + x]) : [];
+  const ah = !base ? { opts: [], habit: new Set() } : cl === 'exposition' ? { opts: base, habit: new Set() } : T.AvecHabitudes(base, (x) => h[cl + '|' + x]);
+  CH.opts = ah.opts; CH.habit = ah.habit;
   CH.sel = new Map(); CH.cur = -1;
   // (réponse remise par « Précédent » : les choix qu'elle contient sont recochés)
-  if (CH.multi && v) for (const o of CH.opts) if (!T.EstTitre(o) && v.indexOf(T.TexteChoix(o, '')) >= 0 && !CH.sel.has(o)) CH.sel.set(o, '');
+  if (CH.multi && v && cl === 'exposition') {
+    const dirs = v.replace(/^exposée? /, '').split(/, | et /).map((x) => x.trim());
+    for (const o of CH.opts) if (dirs.includes(T.SansDetail(o).replace(/^exposée? /, ''))) CH.sel.set(o, '');
+  } else if (CH.multi && v) for (const o of CH.opts) if (!T.EstTitre(o) && v.indexOf(T.TexteChoix(o, '')) >= 0 && !CH.sel.has(o)) CH.sel.set(o, '');
   $('blocChoix').hidden = !base;
-  $('saisie').placeholder = base ? (CH.multi ? 'Cochez dans la liste, ou tapez votre texte' : 'Tapez pour chercher, ou votre texte') : '';
+  $('saisie').placeholder = base ? 'Rechercher ou écrire' : '';
   montrerChoix(CH.multi ? '' : '');
+}
+
+// La phrase « [Type de pièces d’eau] [pièces d’eau] » ne cite qu'une pièce (« Salle d’eau »), pas deux ou « salles »
+function unePieceDeau() {
+  const c = E.champ;
+  if (!c || !c.forme || !c.forme.text) return false;
+  const t = c.forme.text;
+  let a = t.lastIndexOf('.', c.s - 1) + 1;
+  let seg = t.slice(a, c.s).toLowerCase();
+  if (/salles|\d/.test(seg)) return false;
+  let n = 0;
+  const types = (LST.listes['type de pièces d’eau'] || []).filter((o) => !T.EstTitre(o)).map((o) => T.SansDetail(o).toLowerCase())
+    .sort((x, y) => y.length - x.length);
+  for (const ty of types) while (ty && seg.indexOf(ty) >= 0) { n++; seg = seg.replace(ty, ' '); }
+  return n === 1 || (n === 0 && !/ et |,/.test(seg));
+}
+
+// rangées de numéros (« Étage 1 2 3 … 10 », « Type 1 … 6 », « En duplex, type 2 … 6 ») : un clic écrit le texte complet
+function preparerNumeros(rangees, v) {
+  let d = $('etages');
+  if (!d && rangees.length) { d = document.createElement('div'); d.id = 'etages'; d.className = 'etages'; $('choix').before(d); }
+  if (!d) return;
+  d.hidden = !rangees.length;
+  d.innerHTML = '';
+  for (const r of rangees) {
+    const lib = document.createElement('span'); lib.className = 'lib'; lib.textContent = r.lib; if (r.lib) d.appendChild(lib);
+    for (let n = r.de; n <= r.a; n++) {
+      const b = document.createElement('button');
+      b.className = 'pastille'; b.textContent = n; b.title = r.texte(n);
+      if (v === r.texte(n)) b.classList.add('cur');
+      b.onmousedown = (ev) => ev.preventDefault();
+      b.onclick = () => {
+        $('saisie').value = r.texte(n);
+        [...d.querySelectorAll('.pastille')].forEach((x) => x.classList.toggle('cur', x === b));
+        [...$('choix').children].forEach((x) => x.classList.remove('cur'));
+        CH.cur = -1;
+      };
+      b.ondblclick = () => $('btnValider').click();
+      d.appendChild(b);
+    }
+    if (r.astuce) { const a = document.createElement('div'); a.className = 'astuce'; a.textContent = r.astuce; d.appendChild(a); }
+  }
+}
+
+// listes courtes montrées en tuiles avec une icône (étiquette courte : « Plage », « Sud-ouest », « Bassin »)
+const TUILES_LISTES = {
+  'à proximité': [[/commerces/, 'shopping-cart'], [/plage/, 'beach'], [/écoles/, 'school'], [/centre-ville/, 'building-community'],
+    [/gare/, 'train'], [/port/, 'anchor'], [/forêt/, 'trees'], [/golf/, 'golf'], [/parc/, 'tree'], [/dune/, 'mountain']],
+  'vue': [[/deuxième ligne/, 'binoculars'], [/bassin/, 'ripple'], [/mer/, 'sunset'], [/port/, 'sailboat'], [/pinède/, 'trees'],
+    [/jardin/, 'plant-2'], [/dégagée/, 'eye']],
+  'exposition': [[/./, 'arrow-up']],
+};
+const POS_CAP = { 'nord-ouest': '1 / 1', 'nord': '1 / 2', 'nord-est': '1 / 3', 'ouest': '2 / 1', 'est': '2 / 3', 'sud-ouest': '3 / 1', 'sud': '3 / 2', 'sud-est': '3 / 3' };
+const CAP = { 'nord': 0, 'nord-est': 45, 'est': 90, 'sud-est': 135, 'sud': 180, 'sud-ouest': 225, 'ouest': 270, 'nord-ouest': 315 };
+function tuileListe(cl, o) {
+  const t = T.SansDetail(o), x = t.toLowerCase();
+  const ic = ((TUILES_LISTES[cl] || []).find(([re]) => re.test(x)) || [])[1] || 'map-pin';
+  let lib = t.replace(/^(exposée? |avec vue sur (le |la )?|avec vue |vue |des |de la |du |de l’|de )/i, '').trim();
+  lib = T.Maj1(lib.replace(/^(le |la )/, ''));
+  const cap = ic === 'arrow-up' ? CAP[x.replace(/^exposé /, '')] : undefined;
+  const svg = window.Icone ? Icone(ic, 22) : '';
+  return { lib, svg: cap !== undefined ? `<span class="cap" style="transform:rotate(${cap}deg)">${svg}</span>` : svg };
 }
 
 function montrerChoix(filtre) {
   if (!CH.cl) return;
+  const enTuiles = !!TUILES_LISTES[CH.cl];
+  $('choix').classList.toggle('tuilesC', enTuiles);
+  $('choix').classList.toggle('boussole', CH.cl === 'exposition');
   CH.montres = T.Filtrer(CH.opts, filtre);
   const ul = $('choix');
   ul.innerHTML = '';
@@ -633,7 +905,12 @@ function montrerChoix(filtre) {
       const cb = document.createElement('span'); cb.className = 'cb'; li.appendChild(cb);
       if (CH.sel.has(o)) li.classList.add('coche');
     }
-    const t = document.createElement('span'); t.className = 'txt'; t.textContent = T.Affiche(o); li.appendChild(t);
+    if (enTuiles) {
+      const tl = tuileListe(CH.cl, o); li.insertAdjacentHTML('beforeend', tl.svg); li.title = T.Affiche(o);
+      if (CH.cl === 'exposition') li.style.gridArea = POS_CAP[T.SansDetail(o).replace(/^exposée? /, '')] || 'auto';
+    }
+    const t = document.createElement('span'); t.className = 'txt'; t.textContent = enTuiles ? tuileListe(CH.cl, o).lib : T.Affiche(o); li.appendChild(t);
+    if (CH.habit && CH.habit.has(o)) { li.classList.add('habit'); li.title = 'Un de vos choix habituels'; }
     if (CH.multi && T.AvecAnnee(o)) {
       const an = document.createElement('input');
       an.className = 'an'; an.placeholder = 'année'; an.inputMode = 'numeric'; an.maxLength = 4; an.value = CH.sel.get(o) || '';
@@ -642,15 +919,21 @@ function montrerChoix(filtre) {
       li.appendChild(an);
     }
     li.onmousedown = (ev) => { if (ev.target.tagName !== 'INPUT') ev.preventDefault(); };   // (la saisie garde le focus)
-    li.onclick = () => { choisir(i, true); if (E.champ && EST_PIECES(E.champ.k)) $('surfH').focus(); };   // (pièce choisie : sa surface)
-    li.ondblclick = () => { if (!CH.multi) $('btnValider').click(); };
+    li.onclick = () => { choisir(i, true); if (E.champ && EST_PIECES(E.champ.k)) choisirPiece($('saisie').value); };   // (pièce choisie : sa surface)
+    li.ondblclick = () => { if (!CH.multi && !T.AvecNumero(o)) $('btnValider').click(); };
     if (i === CH.cur) li.classList.add('cur');
     ul.appendChild(li);
   });
+  if (CH.cl === 'exposition' && !(filtre || '').trim()) {
+    const c = document.createElement('li'); c.className = 'centre'; c.style.gridArea = '2 / 2';
+    c.innerHTML = window.Icone ? Icone('compass', 30) : ''; ul.appendChild(c);
+  }
   const nb = CH.opts.filter((o) => !T.EstTitre(o)).length, n = CH.montres.filter((o) => !T.EstTitre(o)).length;
   $('choixN').textContent = filtre && filtre.trim() ? `${n} choix sur ${nb}` : `${nb} choix`;
-  $('choixVide').hidden = n > 0;
-  $('choixVide').textContent = `Aucun choix ne correspond. Entrée pour garder « ${(filtre || '').trim()} ».`;
+  $('choixVide').hidden = n > 0 || !(filtre || '').trim();
+  const garde_ = E.champ ? T.Formater(E.champ.k, (filtre || '').trim()) : (filtre || '').trim();
+  $('choixVide').textContent = garde_ !== (filtre || '').trim()
+    ? `Entrée pour « ${garde_} ».` : `Aucun choix ne correspond. Entrée pour garder « ${garde_} ».`;
 }
 
 // clic (ou flèches) sur un choix : une réponse -> le texte ; plusieurs -> coché / décoché
@@ -662,7 +945,9 @@ function choisir(i, bascule) {
     if (bascule) { if (CH.sel.has(o)) CH.sel.delete(o); else CH.sel.set(o, ''); }
     majMulti();
   } else {
-    $('saisie').value = T.SansDetail(o);
+    $('saisie').value = T.SansDetail(o) + (T.AvecNumero(o) ? ' ' : '');
+    if (T.AvecNumero(o)) { const s = $('saisie'); setTimeout(() => { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 0); }
+    if ($('etages')) [...$('etages').querySelectorAll('.pastille')].forEach((x) => x.classList.remove('cur'));
   }
   const li = $('choix').children[i];
   [...$('choix').children].forEach((x, j) => x.classList.toggle('cur', j === i));
@@ -678,6 +963,8 @@ function majMulti() {
     vus.add(T.SansDetail(o));
     a.push(T.TexteChoix(o, CH.sel.get(o)));
   }
+  // exposition : « exposé sud et ouest » (le mot « exposé » une seule fois)
+  if (CH.cl === 'exposition') { $('saisie').value = a.length ? 'exposé ' + T.JoinFr(a.map((x) => x.replace(/^exposée? /, ''))) : ''; return; }
   $('saisie').value = T.JoinFr(a);
 }
 
@@ -920,7 +1207,7 @@ async function imagesConseiller(ctx, nom) {
 // ---------- pièces, annexes et niveaux (Repeteur) ----------
 const PC = { cle: '', ajoutees: 0, ed: 0, confirme: false };
 function preparerPieces(c) {
-  if (PC.cle !== c.forme.cle + '|' + c.k) Object.assign(PC, { cle: c.forme.cle + '|' + c.k, ajoutees: 0, ed: 0, confirme: false });
+  if (PC.cle !== c.forme.cle + '|' + c.k) Object.assign(PC, { cle: c.forme.cle + '|' + c.k, ajoutees: 0, ed: 0, confirme: false, confirmeSurf: false, ordre: null });
   const annexe = c.k === '+ annexe', appart = E.tags.TYPE === 'appartement';
   const t = c.forme.text;
   // niveaux (déjà remplis, en cours, annoncés par la configuration)
@@ -951,30 +1238,100 @@ function preparerPieces(c) {
     ul.appendChild(li);
   });
   $('piecesVide').hidden = items.length > 0;
-  $('piecesVide').textContent = annexe ? 'Aucune annexe pour l’instant.' : 'Aucune pièce sur ce niveau pour l’instant.';
-  // boutons d'un clic
-  const h = habitudes();
+  $('piecesVide').textContent = '';
+  // toutes les pièces en tuiles, des plus fréquentes aux moins fréquentes (ordre fixé à l'arrivée sur le champ :
+  // les tuiles ne bougent pas pendant la saisie)
+  if (!PC.ordre) { const h = habitudes(); PC.ordre = P.Toutes(LST.listes[c.k], (x) => h[c.k + '|' + x], c.k, appart); }
   $('frequentes').innerHTML = '';
-  for (const nom of P.Frequentes(LST.listes[c.k], (x) => h[c.k + '|' + x], c.k, appart)) {
-    const b = document.createElement('button'); b.className = 'puce'; b.textContent = '+ ' + nom;
-    b.onclick = () => { $('saisie').value = nom; $('surfH').focus(); };
+  for (const nom of PC.ordre) {
+    const b = document.createElement('button'); b.dataset.nom = nom;
+    b.innerHTML = (window.Icone ? Icone(iconePiece(nom), 20) : '') + '<span></span>';
+    b.lastChild.textContent = nom;
+    b.onmousedown = (ev) => ev.preventDefault();
+    b.onclick = () => choisirPiece(nom);
     $('frequentes').appendChild(b);
   }
-  $('libSurfA').hidden = annexe; $('surfA').hidden = annexe;
+  $('titreTuiles').textContent = annexe ? 'Touchez l’annexe, ou tapez-la avec sa surface' : 'Touchez la pièce, ou tapez-la avec sa surface';
+  $('saisie').placeholder = annexe ? 'Ex. : garage 18 ou garage 3 x 6' : 'Ex. : chambre 12,5 ou chambre 3 x 4,2';
+  $('titreDeja').textContent = 'Saisi';
+  $('titreDeja').hidden = !items.length;
+  $('libSurfA').hidden = annexe || appart; $('surfA').hidden = annexe || appart;
   $('surfH').value = ''; $('surfA').value = '';
+  $('vChamp').classList.add('modePieces');
+  choisirPiece('');
   // total des pièces et surface habitable
   const tot = P.Totaux(E.textes || [t]);
   const sh = E.tags.SH;
-  $('totalPieces').textContent = annexe ? '' : `Total des pièces : ${String(tot.pieces).replace('.', ',')} m²`
-    + (tot.annexes ? ` (+ ${String(tot.annexes).replace('.', ',')} m² annexes)` : '') + (sh ? `   ·   surface habitable : ${sh} m²` : '');
-  $('btnNiveau').hidden = annexe || /plain-pied/i.test(E.tags.CONFIG);
+  const shN = parseFloat(String(sh || '').replace(/\s/g, '').replace(',', '.'));
+  const fr2 = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+  if (annexe || !(shN > 0)) $('totalPieces').textContent = annexe ? '' : `Total des pièces : ${fr2(tot.pieces)} m²`;
+  else {
+    const r = tot.pieces / shN, ok = Math.abs(r - 1) <= 0.05;
+    $('totalPieces').innerHTML = `<div class="jauge${ok ? ' ok' : r > 1.05 ? ' trop' : ''}"><i style="width:${Math.min(100, Math.round(100 * r))}%"></i></div>`
+      + `<span>${fr2(tot.pieces)} / ${sh} m² habitables${ok ? ' ✓' : ''}</span>`;
+  }
   $('btnFinPieces').textContent = annexe ? 'Terminer les annexes' : 'Terminer les pièces';
-  $('saisie').placeholder = annexe ? 'Annexe (ex. : garage 18)' : 'Pièce (ex. : chambre 12,5)';
+  majBoutonPieces();
+}
+// une icône différente par pièce et par annexe (nom exact d'abord, puis mot-clé pour une pièce tapée à la main)
+const ICONES_PIECES = {
+  'entrée': 'door-enter', 'séjour': 'sofa', 'salon': 'armchair', 'salle à manger': 'tools-kitchen', 'séjour avec cuisine ouverte': 'chef-hat',
+  'cuisine': 'tools-kitchen-2', 'arrière-cuisine': 'fridge', 'cellier': 'bottle', 'buanderie': 'wash-machine', 'chambre': 'bed',
+  'suite parentale': 'bed-flat', 'bureau': 'device-desktop', 'dressing': 'hanger', 'salle d’eau': 'droplet', 'salle de bains': 'bath',
+  'wc': 'toilet-paper', 'dégagement': 'arrows-horizontal', 'palier': 'stairs', 'mezzanine': 'stairs-up', 'véranda': 'plant', 'placard': 'layout-rows',
+};
+const ICONES_ANNEXES = {
+  'garage': 'car-garage', 'garage double': 'building-warehouse', 'carport': 'car', 'parking couvert': 'parking', 'parking aérien': 'parking-circle',
+  'box': 'package', 'terrasse': 'sun-high', 'terrasse couverte': 'umbrella', 'balcon': 'building', 'loggia': 'window', 'jardin privatif': 'plant-2',
+  'abri de jardin': 'home', 'atelier': 'tool', 'dépendance': 'home-2', 'studio indépendant': 'building-cottage', 'cave': 'barrel', 'cave n°': 'stack-2',
+  'cellier': 'bottle', 'piscine': 'pool', 'pool house': 'beach',
+};
+const ICONES_MOTS = [[/chambre|suite/, 'bed'], [/salle d’eau|douche/, 'droplet'], [/bain/, 'bath'], [/cuisine/, 'tools-kitchen-2'],
+  [/séjour|salon/, 'sofa'], [/garage|parking/, 'car-garage'], [/terrasse/, 'sun-high'], [/jardin/, 'plant-2'], [/cave/, 'barrel']];
+function iconePiece(nom) {
+  const n = nom.toLowerCase().trim(), t = E.champ && E.champ.k === '+ annexe' ? ICONES_ANNEXES : ICONES_PIECES;
+  if (t[n]) return t[n];
+  for (const [re, ic] of ICONES_MOTS) if (re.test(n)) return ic;
+  return 'door';
+}
+
+// une pièce choisie (tuile, liste ou saisie) : sa surface est demandée ; le bouton principal suit
+function choisirPiece(nom, frappe) {
+  if (!frappe) $('saisie').value = nom;
+  const n = $('saisie').value.trim();
+  // ce qui est tapé (« cham », « chambre 12,5 ») garde visibles les tuiles dont un mot commence pareil
+  const cle = frappe ? T.SansAccent(n.replace(/[\s\d,.x×*]+$/i, '')) : '';
+  [...$('frequentes').children].forEach((b) => {
+    const t = T.SansAccent(b.dataset.nom);
+    b.classList.toggle('cur', !frappe && !!n && b.dataset.nom === n);
+    b.hidden = !!cle && !t.startsWith(cle) && !t.split(/[\s'-]+/).some((m) => m.startsWith(cle));
+  });
+  $('pieceChoisie').hidden = !n || !!frappe;
+  $('pieceNom').textContent = n;
+  if (n && !frappe) setTimeout(() => $('surfH').focus(), 0);
+  majBoutonPieces();
+}
+function majBoutonPieces() {
+  const c = E.champ;
+  if (!c || !EST_PIECES(c.k)) return;
+  const annexe = c.k === '+ annexe', n = $('saisie').value.trim(), niv = niveauAttendu();
+  $('btnValider').textContent = PC.ed ? 'Corriger ›' : n ? 'Ajouter ›'
+    : annexe ? 'Terminer les annexes ›' : niv ? 'Niveau suivant ›' : 'Terminer les pièces ›';
+  // (le bouton principal fait déjà « Niveau suivant » ; « Terminer » passe en second)
+  $('btnNiveau').hidden = annexe || /plain-pied/i.test(E.tags.CONFIG) || (!n && niv);
+  $('btnFinPieces').hidden = annexe || !(!n && niv);
+}
+// la configuration annonce un niveau de plus que ceux déjà saisis (« à étage » : rez-de-chaussée, puis étage)
+function niveauAttendu() {
+  const c = E.champ;
+  return !!c && c.k === '+ pièce' && P.NumeroNiveau(c.forme.text, c.s) < P.NiveauxAttendus(E.tags.CONFIG)
+    && P.Segment(c.forme.text, c.s).items.length > 0;
 }
 function corrigerPiece(i, it) {
   PC.ed = i;
   const su = P.SurfacesPiece(it.su);
   $('saisie').value = P.SansNumero(it.nom);
+  choisirPiece(P.SansNumero(it.nom));
   $('surfH').value = su.hab; $('surfA').value = su.utile;
   [...$('piecesListe').children].forEach((li, j) => li.classList.toggle('ed', j === i - 1));
   $('btnValider').textContent = 'Corriger ›';
@@ -987,8 +1344,19 @@ async function actionPieces(act, i, j) {
   let nom = $('saisie').value.trim(), hab = $('surfH').value.trim(), utile = $('surfA').value.trim();
   // « chambre 12,5 » tapé d'un trait : le nom et la surface sont séparés
   if (nom && !hab) { const x = P.CouperSurface(nom, LST.listes[c.k]); if (x) { nom = x.nom; hab = x.surf; } }
-  if (act === 'ajouter' && !nom) act = 'fin';
+  // (« wc » tapé à la main : l'orthographe de la liste, « WC »)
+  if (nom) { const o = (LST.listes[c.k] || []).find((x) => T.SansAccent(x).toLowerCase() === T.SansAccent(nom).toLowerCase()); if (o) nom = o; }
+  if (act === 'ajouter' && !nom) act = niveauAttendu() ? 'niveau' : 'fin';
   // (la configuration annonce plus de niveaux : on le dit une fois avant de terminer)
+  // (le total des pièces s'éloigne de la surface habitable : on le dit une fois avant de terminer)
+  if (act === 'fin' && c.k === '+ pièce' && !PC.confirmeSurf && !E.essai) {
+    const shN = parseFloat(String(E.tags.SH || '').replace(/\s/g, '').replace(',', '.')), tot = P.Totaux(E.textes || []).pieces;
+    if (shN > 0 && tot > 0 && Math.abs(tot - shN) / shN > 0.05) {
+      PC.confirmeSurf = true;
+      message(`Total des pièces : ${String(tot).replace('.', ',')} m² pour ${E.tags.SH} m² habitables. Vérifiez une surface, ou « Terminer les pièces » encore une fois.`);
+      return;
+    }
+  }
   if (act === 'fin' && c.k === '+ pièce' && !PC.confirme) {
     const att = P.NiveauxAttendus(E.tags.CONFIG), n = P.NumeroNiveau(c.forme.text, c.s);
     if (n < att && (P.Segment(c.forme.text, c.s).items.length || nom)) {
@@ -1019,8 +1387,9 @@ async function actionPieces(act, i, j) {
       r = P.Modifier(r.t, r.s, r.e, c.k, i, j); rappel = 'Déplacé : ' + avant[i - 1].nom;
     } else if (act === 'precedent') {
       const der = avant[avant.length - 1];
+      if (!der) return;
       r = P.Modifier(r.t, r.s, r.e, c.k, avant.length, 0);
-      PC.ajoutees--;
+      PC.ajoutees = Math.max(0, PC.ajoutees - 1);
       const su = P.SurfacesPiece(der.su);
       nom = P.SansNumero(der.nom); hab = su.hab; utile = su.utile;
       rappel = (c.k === '+ annexe' ? 'Annexe' : 'Pièce') + ' retirée pour correction : ' + der.nom;
@@ -1049,7 +1418,7 @@ async function actionPieces(act, i, j) {
     }
   });
   if (rappel) E.dernier = rappel;
-  PC.ed = 0; PC.confirme = false;
+  PC.ed = 0; PC.confirme = false; PC.confirmeSurf = false;
   if (fini) {
     E.faits.push({ page: c.page.n, lab: T.LibelleChamp(c.lab), v: rappel.split(' : ')[1] || '' });
     PC.cle = '';
@@ -1057,9 +1426,8 @@ async function actionPieces(act, i, j) {
     return suivant();
   }
   await rafraichirPieces();
-  $('saisie').value = act === 'precedent' ? nom : '';
+  choisirPiece(act === 'precedent' ? nom : '');
   $('surfH').value = act === 'precedent' ? hab : ''; $('surfA').value = act === 'precedent' ? utile : '';
-  $('saisie').focus();
 }
 // écrit le nouveau texte d'une forme (paragraphe par paragraphe), puis remet les champs en vert
 async function ecrire(ctx, f, nt) {
@@ -1082,7 +1450,7 @@ async function rafraichirPieces() {
     preparerChoix(E.champ.k, '');
     preparerPieces(E.champ);
     $('btnValider').textContent = 'Ajouter ›';
-    $('btnPrecedent').disabled = E.pile.length < 2 && PC.ajoutees === 0;
+    $('btnPrecedent').disabled = E.pile.length < 2 && PC.ajoutees === 0 && !piecesSurLaLigne();
   });
 }
 
@@ -1096,8 +1464,8 @@ async function connexionAgence(interactif) {
   return ok;
 }
 function majBandeau() {
-  const ag = AG();
-  $('bandeauAgence').hidden = !!(ag && ag.connecte());
+  $('bandeauAgence').hidden = !$('vAccueil') || $('vAccueil').hidden || connecteAgence();
+  if ($('btnConnexionMenu')) $('btnConnexionMenu').hidden = connecteAgence();
 }
 async function boutonConnexion() {
   if (!(await connexionAgence(true))) { message('Connexion à l’agence impossible : voir le journal.'); return; }
@@ -1107,22 +1475,25 @@ async function boutonConnexion() {
   if (E.champ) preparerChoix(E.champ.k, $('saisie').value);
 }
 
+// texte d'aide : seulement ce qui apporte une information (registre des copropriétés, format de la photo)
 function aideDe(k) {
-  if (k === 'photo de la façade') return 'Choisissez la photo de la façade (JPEG ou PNG ; une photo iPhone HEIC peut ne pas s’ouvrir) : elle est recadrée pour remplir le cadre de la première page. « Laisser vide » garde le cadre sans photo.';
-  if (k === '+ annexe') return 'Choisissez l’annexe (ou tapez-la), sa surface si besoin, puis Entrée. « Terminer les annexes » quand la liste est complète.';
-  if (k === '+ pièce') return 'Tapez la pièce et sa surface d’un trait (« chambre 12,5 ») puis Entrée, ou choisissez-la dans la liste. '
-    + (/plain-pied/i.test(E.tags.CONFIG) ? '' : '« Niveau suivant » pour l’étage, ') + '« Terminer les pièces » quand tout est saisi.';
-  if (k === 'conseiller') return 'Choisissez le conseiller : son téléphone, son e-mail, sa photo et sa signature suivent tout seuls.' + (AG() && AG().connecte() ? '' : ' (Conseillers fictifs : connectez-vous à l’agence pour les vrais.)');
-  if (k === 'adresse') return E.tags.TYPE === 'appartement'
-    ? 'Numéro et rue (ex. : 12 allée des Pins), ou le nom de la résidence. Cliquez une proposition : le code postal et la ville suivent tout seuls.'
-    : 'Numéro et rue (ex. : 12 allée des Pins). Cliquez une adresse proposée : le code postal et la ville suivent tout seuls.';
-  const ac = aideCopro(k);
-  if (ac) return ac;
-  const cl = T.CleListe(k);
-  if (cl && LST.listes[cl]) return LST.multi.has(cl)
-    ? 'Cochez un ou plusieurs choix. Vous pouvez compléter le texte avant de valider.'
-    : 'Choisissez dans la liste ou tapez votre texte. Vous pouvez le compléter avant de valider.';
-  return T.AideChamp(k) || 'Tapez la réponse, puis Entrée.';
+  if (k === 'photo de la façade') return 'JPEG ou PNG.';
+  return aideCopro(k);
+}
+// l'exemple de saisie va dans la case elle-même, pas dans une phrase au-dessus
+function indiceDe(k) {
+  if (k.indexOf('surface') >= 0) return 'Ex. : 142,5 ou 120 + 22,5 ou 4,2 x 3,1';
+  if (k === 'prix bas' || k === 'prix haut') return '€ (ex. : 650000)';
+  if (k === 'distance') return 'mètres (ex. : 450)';
+  if (k.startsWith('date de')) return 'jj/mm/aaaa';
+  if (k === 'nom du client') return 'Nom de famille';
+  if (k === 'adresse') return E.tags.TYPE === 'appartement' ? 'Rue ou nom de la résidence' : 'Ex. : 12 allée des Pins';
+  if (k === 'complément d’adresse') return 'Ex. : bât C, appt 21';
+  if (k.startsWith('nombre de lots')) return 'Ex. : 21';
+  if (k === 'nom de la résidence') return 'Ex. : La Frégate';
+  if (k.startsWith('année de ')) return 'Ex. : 1994';
+  if (k.startsWith('autres')) return 'Texte libre';
+  return '';
 }
 
 function ligne(lab, v, cls) {
@@ -1138,12 +1509,30 @@ function afficherFin(doc) {
   const rest = champsRestants(doc);
   $('hPage').textContent = 'Votre avis de valeur';
   $('hTitre').textContent = rest.length ? 'Champs passés' : 'Avis complet';
+  titreIcone(rest.length ? 'pencil' : 'checks'); majEtapes(doc, 0, rest);
   $('hPctN').textContent = rest.length ? Math.round(100 * E.faits.length / (E.faits.length + rest.length)) + ' %' : '100 %';
   $('hRestants').textContent = rest.length ? `${rest.length} à remplir` : '';
   $('barre').style.width = rest.length ? '90%' : '100%';
   $('finTexte').textContent = rest.length
-    ? `Tous les champs ont été parcourus, sauf ${rest.length === 1 ? 'un champ passé' : rest.length + ' champs passés'}. Cliquez sur un champ pour le remplir maintenant.`
-    : 'Tous les champs ont été parcourus. Relisez l’avis avant de créer le PDF.';
+    ? 'Touchez un champ pour le remplir.'
+    : '';
+  // avis complet : une carte résumé (client, bien, surface, prix)
+  $('resume').hidden = !!rest.length;
+  if (!rest.length) {
+    const tg = E.tags, net = (x) => (x && !/[\[\]]/.test(x) ? x : '');
+    const esc = (x) => String(x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+    const cases = [];
+    const bien = tg.TYPE === 'appartement' ? 'Appartement' : 'Maison';
+    cases.push([bien, net(tg.CONFIG) || 'type de bien']);
+    if (net(tg.SH)) cases.push([tg.SH + ' m²', 'habitables']);
+    if (tg.TYPE !== 'appartement' && net(tg.TERRAIN)) cases.push([tg.TERRAIN + ' m²', 'de terrain']);
+    if (net(tg.PRIXBAS) || net(tg.PRIXHAUT)) cases.push([[net(tg.PRIXBAS), net(tg.PRIXHAUT)].filter(Boolean).join(' – ') + ' €', 'valeur estimée', 'large']);
+    $('resume').innerHTML = `<div class="coche">${window.Icone ? Icone('circle-check', 44) : ''}</div>`
+      + `<div class="rNom">${esc([net(tg.CIVILITE), net(tg.NOM)].filter(Boolean).join(' '))}</div>`
+      + `<div class="rAdr">${esc([net(tg.ADRESSE), net(tg.CPVILLE)].filter(Boolean).join(', '))}</div>`
+      + `<div class="rGrille">${cases.map(([v, l, cl]) => `<div class="${cl || ''}"><b>${esc(v)}</b><small>${esc(l || '')}</small></div>`).join('')}</div>`;
+    animer($('resume'));
+  }
   const ul = $('finListe');
   ul.innerHTML = '';
   for (const r of rest.slice(0, 60)) {
@@ -1154,7 +1543,7 @@ function afficherFin(doc) {
   log(`Fin du parcours : ${rest.length} champ(s) restant(s).`);
 }
 
-// ---------- relecture avant envoi, puis PDF (Relecture et Terminer du VBA) ----------
+// ---------- relecture (Relecture du VBA) ; le PDF se fait à la main dans PowerPoint ----------
 const RL = window.Relecture;
 let REL = null;
 async function relire() {
@@ -1174,9 +1563,9 @@ async function relire() {
   });
   vue('vRelecture');
   $('hPage').textContent = 'Votre avis de valeur';
-  $('hTitre').textContent = 'Relecture avant envoi';
-  $('blocPdf').hidden = true;
-  $('relContexte').textContent = REL.revoir.length ? 'Vérifiez les informations clés. Quelques points sont à revoir (en bas).' : 'Vérifiez les informations clés. Tout est rempli.';
+  $('hTitre').textContent = 'Relecture';
+  titreIcone('checklist');
+  $('relContexte').textContent = '';
   const remplir = (ul, items, f) => {
     ul.innerHTML = '';
     for (const x of items) {
@@ -1189,7 +1578,6 @@ async function relire() {
   remplir($('relInfos'), REL.infos, (li, x) => { const b = document.createElement('b'); b.textContent = x.titre; li.append(b, ' ' + x.v); });
   remplir($('relRevoir'), REL.revoir, (li, x) => { li.textContent = x.t; });
   $('blocRevoir').hidden = !REL.revoir.length;
-  $('btnPdf').textContent = REL.revoir.length ? 'Créer le PDF quand même ›' : 'Tout est bon : créer le PDF ›';
   log(`Relecture : ${REL.revoir.length} point(s) à revoir.`);
 }
 async function allerForme(cle) {
@@ -1200,38 +1588,41 @@ async function allerForme(cle) {
     try { ctx.presentation.slides.getItem(sid).setSelectedShapes([shid]); await ctx.sync(); } catch (e) { /* (la diapo suffit) */ }
   });
 }
-function plateforme() {
-  const p = (Office.context.diagnostics && Office.context.diagnostics.platform) || '';
-  return /mac/i.test(p) ? 'mac' : /online|web/i.test(p) ? 'web' : 'pc';
+
+// Un clic sur un champ vert dans l'avis : le panneau y va (sans suivre l'ordre). Le panneau sélectionne lui-même
+// la forme du champ en cours : cette sélection-là est ignorée.
+const SEL = { minuterie: 0, ignorerJusqu: 0 };
+function selectionChangee() {
+  clearTimeout(SEL.minuterie);
+  SEL.minuterie = setTimeout(() => { if (!document.body.classList.contains('occupe')) garde(allerSelection); }, 350);
 }
-function preparerPdf() {
-  const nom = RL.NomPdf(E.tags);
-  $('nomPdf').value = nom;
-  const pl = plateforme();
-  const etapes = pl === 'mac'
-    ? ['Enregistrez l’avis (⌘ S).', 'Menu Fichier › Exporter…', 'Format de fichier : PDF ; collez le nom ci-dessous dans « Exporter sous », puis Exporter.']
-    : pl === 'web'
-      ? ['Fichier › Créer une copie › Télécharger au format PDF (ou Fichier › Exporter › PDF).', 'Renommez le PDF téléchargé avec le nom ci-dessous.']
-      : ['Enregistrez l’avis (Ctrl + S).', 'Fichier › Exporter › Créer un document PDF/XPS.', 'Collez le nom ci-dessous comme nom de fichier, puis Publier.'];
-  const ol = $('pdfEtapes'); ol.innerHTML = '';
-  for (const e of etapes) { const li = document.createElement('li'); li.textContent = e; ol.appendChild(li); }
-  $('pdfNote').textContent = (REL && REL.restants ? 'Attention : il reste des champs entre crochets, ils apparaîtront dans le PDF. ' : '') +
-    'Le PDF se range à côté de l’avis ; vous pourrez encore corriger l’avis et refaire le PDF.';
-  $('blocPdf').hidden = false;
-  $('blocPdf').scrollIntoView({ behavior: 'smooth' });
-  log('PDF : ' + nom);
-}
-async function copierNom() {
-  const i = $('nomPdf');
-  let ok = false;
-  try { await navigator.clipboard.writeText(i.value); ok = true; } catch (e) { /* (presse-papiers refusé : copie classique) */ }
-  if (!ok) { i.focus(); i.select(); try { ok = document.execCommand('copy'); } catch (e) { ok = false; } }
-  $('btnCopierNom').textContent = ok ? 'Copié ✓' : 'Sélectionné : ⌘C / Ctrl+C';
-  setTimeout(() => { $('btnCopierNom').textContent = 'Copier le nom'; }, 2500);
+async function allerSelection() {
+  if (Date.now() < SEL.ignorerJusqu || E.essai) return;
+  if (!E.champ && $('vFin').hidden) return;
+  let cible = null;
+  await PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.getSelectedSlides(), shapes = ctx.presentation.getSelectedShapes();
+    slides.load('items/id'); shapes.load('items/id');
+    await ctx.sync();
+    let tr = null;
+    try { tr = ctx.presentation.getSelectedTextRange(); tr.load('start,length'); await ctx.sync(); } catch (e) { tr = null; }
+    if (shapes.items.length !== 1 || slides.items.length !== 1) return;
+    const id = shapes.items[0].id, sl = slides.items[0].id;
+    const doc = await lireAvis(ctx);
+    const ici = champsRestants(doc).filter((r) => r.page.id === sl && (r.forme.cle === sl + '/' + id || r.forme.cle.endsWith('/' + id)));
+    if (!ici.length) return;
+    // (curseur dans le texte : le champ où il se trouve, sinon le premier de la forme)
+    const deb = tr && !tr.isNullObject && typeof tr.start === 'number' ? tr.start : -1;
+    cible = (deb >= 0 && ici.find((r) => deb >= r.s && deb <= r.e + 1)) || ici[0];
+  });
+  if (!cible) return;
+  if (E.champ && cible.forme.cle === E.champ.forme.cle && cible.s === E.champ.s) return;
+  log(`Champ cliqué dans l’avis : ${T.LibelleChamp(cible.lab)} (p. ${cible.page.n})`);
+  await aller(cible);
 }
 
 async function aller(r) {
-  E.pile.pop();               // (le champ en cours n'a pas bougé : son instantané est inutile)
+  if (E.champ) E.pile.pop();  // (le champ en cours n'a pas bougé : son instantané est inutile)
   E.pos = { iSl: r.iSl, iSh: r.iSh, saut: r.saut };
   E.saute = true;
   await suivant();
@@ -1245,6 +1636,7 @@ async function repondre(act) {
   if (c.photo) return repondrePhoto(act);
   const v = champSaisie().value;
   const caseV = $('caseV').checked;
+  if (act === 'ok' && /(^|\s)de type$/.test(v.trim())) { message('Indiquez le numéro (ex. : « ' + v.trim() + ' 3 »).'); champSaisie().focus(); return; }
   E.pile[E.pile.length - 1].reponse = { act, v, caseV };
   let rappel = '';
   await PowerPoint.run(async (ctx) => {
@@ -1302,7 +1694,8 @@ async function repondre(act) {
 
 async function precedent() {
   // pièces ajoutées à ce champ : « Précédent » retire seulement la dernière et la remet dans les cases
-  if (E.champ && EST_PIECES(E.champ.k) && PC.ajoutees > 0) return actionPieces('precedent');
+  // (même en revenant sur le champ : sinon le retour au champ d'avant effacerait toutes les pièces de la ligne)
+  if (E.champ && EST_PIECES(E.champ.k) && (PC.ajoutees > 0 || piecesSurLaLigne())) return actionPieces('precedent');
   if (E.pile.length < 2) return;
   E.pile.pop();
   const snap = E.pile.pop();
@@ -1317,12 +1710,18 @@ async function precedent() {
   await suivant();
 }
 
+function piecesSurLaLigne() {
+  const c = E.champ;
+  return c && c.forme && c.forme.text ? P.Segment(c.forme.text, c.s).items.length : 0;
+}
+
 function arreter() {
   E.pile = []; E.champ = null;
   vue('vAccueil');
   $('hPage').textContent = 'Sélika Immobilier';
   $('hTitre').textContent = 'Avis de valeur';
-  $('accueilTexte').textContent = 'Remplissage arrêté. Vous pouvez modifier l’avis à la main, puis reprendre.';
+  titreIcone(''); majEtapes(null);
+  $('accueilTexte').textContent = '';
   $('btnReprendre').hidden = false;
   $('reprendreInfo').textContent = 'Au premier champ vert restant';
 }
@@ -1372,6 +1771,9 @@ async function diagnostic() {
 
 Office.onReady(async (info) => {
   if (info.host !== Office.HostType.PowerPoint) { $('hTitre').textContent = 'Ouvrez ce panneau dans PowerPoint.'; return; }
+  // (page du panneau gardée en cache, plus ancienne que ce code : elle est rechargée une fois, sans cache)
+  if (!$('etapesC') && !/[?&]frais=/.test(location.search)) { location.replace(location.pathname + '?frais=' + Date.now()); return; }
+  if (window.Icone) document.querySelectorAll('[data-ic]').forEach((x) => { x.innerHTML = Icone(x.dataset.ic, 20); });
   $('btnMaison').onclick = () => garde(() => nouvelAvis('maison'));
   $('btnAppart').onclick = () => garde(() => nouvelAvis('appartement'));
   $('btnReprendre').onclick = () => garde(() => { E.pos = { iSl: 0, iSh: 0, saut: 0 }; E.pile = []; return suivant(); });
@@ -1383,15 +1785,17 @@ Office.onReady(async (info) => {
   $('btnArreter').onclick = arreter;
   $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
   $('btnConnexion').onclick = () => garde(boutonConnexion);
+  $('btnConnexionMenu').onclick = () => { ouvrirMenu(false); garde(boutonConnexion); };
+  $('btnMenu').onclick = () => ouvrirMenu($('menu').hidden);
+  $('btnPageN').onclick = () => ouvrirMenu($('menu').hidden);
   $('btnRelire').onclick = () => garde(relire);
   $('btnRelire2').onclick = () => garde(relire);
-  $('btnRelireP').onclick = () => garde(relire);
+  $('btnRelireP').onclick = () => { ouvrirMenu(false); garde(relire); };
   // retour : au champ en cours (relecture ouverte en route), sinon à l'écran de fin
   $('btnRelRetour').onclick = () => garde(async () => { if (E.champ) { E.pile.pop(); await suivant(); } else await PowerPoint.run(async (ctx) => afficherFin(await lireAvis(ctx))); });
-  $('btnPdf').onclick = preparerPdf;
-  $('btnCopierNom').onclick = copierNom;
   $('fichierPhoto').onchange = (ev) => photoChoisie(ev.target.files && ev.target.files[0]);
   $('btnFinPieces').onclick = () => garde(() => actionPieces('fin'));
+  try { Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, selectionChangee); } catch (e) { /* (non pris en charge) */ }
   for (const id of ['surfH', 'surfA']) $(id).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnValider').click(); } });
   $('saisie').addEventListener('keydown', (ev) => {
     if (E.champ && E.champ.k === 'adresse') {
@@ -1413,6 +1817,7 @@ Office.onReady(async (info) => {
       return;
     }
     if (CH.cl && !CH.multi) { CH.cur = -1; montrerChoix($('saisie').value); }
+    if (E.champ && EST_PIECES(E.champ.k)) choisirPiece('', true);
   });
   $('saisieLongue').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('btnValider').click(); } });
   await garde(async () => {
@@ -1456,20 +1861,29 @@ const SCENARIO = {
   'travaux récents': [['coche', ['toiture refaite en', 'cuisine refaite en'], { 'toiture refaite en': '2019' }]],
   'volets': [['vide']],
   'chauffage': [['phrase']],
-  'eau chaude': [['ok', 'ballon thermodynamique']],
   'prix bas': [['ok', '650000']],
   'prix haut': [['ok', '690000']],
   'date de l’avis': [['ok', '']],
 };
 // appartement : la résidence tapée par son nom dans la case adresse (registre : nom, code postal et lots suivent)
 const SCENARIO_APPART = {
+  'type de pièces d’eau': [['coche', ['salle d’eau']]],
+  'pièces d’eau': [['coche', ['moderne', 'rénovée']]],
   'adresse': [['adresse', 'perli', 0]],
   'nom de la résidence': [['ok', '']],
   'complément d’adresse': [['ok', 'bât A, 3e étage']],
   'type d’appartement': [['liste', 't3']],
   'année de l’immeuble': [['ok', '1972']],
-  '+ pièce': [['pieces', [['entrée'], ['séjour 28,4'], ['cuisine 4 x 2,5'], ['chambre', '11'], ['chambre', '10,2'], ['salle de bains 4,5']], 'fin']],
-  '+ annexe': [['pieces', [['balcon 6'], ['cave n° 12'], ['parking couvert']], 'fin']],
+  'étage': [['ok', '8']],
+  'exposition': [['ok', '']],
+  'vue': [['ok', '']],
+  // pièces terminées, Précédent depuis les annexes, puis Précédent dans les pièces : seule la dernière revient
+  '+ pièce': [['pieces', [['entrée'], ['séjour 28,4'], ['cuisine 4 x 2,5'], ['chambre', '11'], ['chambre', '10,2'], ['salle de bains 4,5']], 'fin'],
+    ['pieces', ['precedent', ['salle de bains 4,5']], 'fin']],
+  '+ annexe': [['precedent'], ['pieces', [['balcon 6'], ['cave n° 12'], ['parking couvert']], 'fin']],
+  'à proximité': [['coche', ['des commerces', 'de la plage', 'du port']]],
+  'distance': [['ok', '300'], ['ok', '800'], ['ok', '1200']],
+
 };
 async function essaiAuto() {
   if (await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'ESSAI_FAIT')) !== '')) { log('Essai automatique déjà joué sur ce fichier.'); return; }
@@ -1540,9 +1954,9 @@ async function essaiAuto() {
   if (REL) {
     for (const x of REL.infos) log(`Relecture : ${x.titre} = ${x.v} (p. ${x.page})`);
     for (const x of REL.revoir) log(`Relecture : à revoir = ${x.t} (p. ${x.page})`);
-    preparerPdf();
   }
   await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('ESSAI_FAIT', new Date().toISOString()); await ctx.sync(); });
+  log(`Registre : ${REG ? REG.lignes.length + ' lignes' : 'absent'} ; mise à jour mensuelle ${window.Registre ? 'prête' : 'absente'}`);
   log(`Essai automatique : fin (${Math.round((performance.now() - t0) / 1000)} s).`);
   await ecrireJournal();
 }

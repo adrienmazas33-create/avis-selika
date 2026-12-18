@@ -198,8 +198,31 @@
     return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
   }
 
+  // étages en lettres : 1 -> « premier », 8 -> « huitième » (jusqu'à 20, au-delà « 21e »)
+  const ORDINAUX = ['', 'premier', 'deuxième', 'troisième', 'quatrième', 'cinquième', 'sixième', 'septième', 'huitième', 'neuvième',
+    'dixième', 'onzième', 'douzième', 'treizième', 'quatorzième', 'quinzième', 'seizième', 'dix-septième', 'dix-huitième',
+    'dix-neuvième', 'vingtième'];
+  function Etage(n) {
+    n = parseInt(n, 10);
+    if (!(n >= 0)) return '';
+    if (n === 0) return 'au rez-de-chaussée';
+    return 'au ' + (ORDINAUX[n] || n + 'e') + ' étage';
+  }
+  // « au troisième étage » -> 3 (0 si ce n'est pas un étage numéroté)
+  function NumeroEtage(o) {
+    const m = /^au (\S+) étage$/.exec(SansDetail(o));
+    return m ? ORDINAUX.indexOf(m[1]) > 0 ? ORDINAUX.indexOf(m[1]) : 0 : 0;
+  }
+  // « modernes » -> « moderne », « rénovées » -> « rénovée » (adjectifs en -es ; « en bon état », « à rafraîchir » inchangés)
+  function Singulier(v) { return String(v).replace(/([A-Za-zÀ-ÿ’'-]*e)s\b/g, '$1'); }
+  // choix à compléter par un numéro (« de type », « en duplex de type »)
+  function AvecNumero(o) { return / de type$|^de type$/.test(SansDetail(o)); }
+
   function Formater(k, v) {
     if (k === 'nom du client') return NomClient(v);
+    // étage tapé en chiffre (« 8 », « 8e », « 8ème ») ; type d'appartement tapé seul (« 3 », « T3 »)
+    if (k === 'étage') { const m = /^\s*(\d{1,2})\s*(e|è|ème|eme|er|ier)?\s*$/i.exec(v); if (m) return Etage(m[1]); }
+    if (k === 'type d’appartement') { const m = /^\s*[tf]?\s*(\d)\s*$/i.exec(v); if (m) return 'de type ' + m[1]; }
     if (k.indexOf('surface') >= 0) { const r = Calcul(v); return r !== null ? Nombre(String(r)) : Nombre(v); }
     if (k === 'distance') return Entier(v, true);
     if (k === 'prix bas' || k === 'prix haut') return Entier(v, false);
@@ -323,6 +346,8 @@
     const [a, b] = bornesPhrase(t, s, e);
     const reste = t.slice(a, s) + t.slice(e + 1, b + 1);
     if (reste.indexOf('[') >= 0 || reste.trim().length > 45) return false;
+    // (« Un appartement [vue] comprenant : » : la phrase annonce la liste des pièces, elle reste)
+    if (reste.trim().endsWith(':')) return false;
     for (const v of reponses || []) if (v && (t.slice(a, s).indexOf(v) >= 0 || t.slice(e + 1, b + 1).indexOf(v) >= 0)) return false;
     return true;
   }
@@ -445,7 +470,7 @@
 
   const EstTitre = (o) => o.startsWith('--');
   function SansDetail(o) { const i = o.indexOf('|'); return (i >= 0 ? o.slice(0, i) : o).trim(); }
-  function Affiche(o) { return EstTitre(o) ? o.slice(2).trim() : SansDetail(o); }
+  function Affiche(o) { return EstTitre(o) ? o.slice(2).trim() : SansDetail(o) + (AvecNumero(o) ? ' …' : ''); }
   function JoinFr(a) { return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' et ' + a[a.length - 1]; }
   // « toiture refaite en » + 2019 -> « toiture refaite en 2019 » ; sans année -> « toiture refaite »
   function TexteChoix(o, annee) {
@@ -505,14 +530,23 @@
     }
     return r;
   }
-  // « Vos choix habituels » : les 5 plus pris (au moins 2 fois), en tête des listes de 7 choix et plus
+  // Choix habituels : les 5 plus pris (au moins 2 fois), remontés en tête des listes de 7 choix et plus,
+  // une seule fois (retirés de leur place plus bas). -> { opts, habit : les choix remontés }
   function AvecHabitudes(opts, compte) {
-    if (!opts || opts.length < 7) return opts;
+    if (!opts || opts.length < 6) return { opts: opts || [], habit: new Set() };
     const h = opts.filter((o) => !EstTitre(o) && (compte(SansDetail(o)) || 0) >= 2)
       .map((o, i) => ({ o, n: compte(SansDetail(o)), i }))
       .sort((a, b) => b.n - a.n || a.i - b.i).slice(0, 5).map((x) => x.o);
-    if (!h.length) return opts;
-    return ['-- Vos choix habituels', ...h, ...(EstTitre(opts[0]) ? [] : ['-- Toute la liste']), ...opts];
+    const habit = new Set(h);
+    // (un intertitre resté sans choix dessous disparaît)
+    const reste = opts.filter((o) => !habit.has(o));
+    const net = reste.filter((o, i) => !EstTitre(o) || (i + 1 < reste.length && !EstTitre(reste[i + 1])));
+    return { opts: h.concat(net), habit };
+  }
+  // « des commerces, des plages et du port » -> lieux pour les lignes « Distance [repère] » (sans les « commodités »)
+  function ReperesDe(v) {
+    return String(v || '').split(/,\s*|\s+et\s+/).map((x) => x.trim().replace(/\.$/, ''))
+      .filter((x) => x && !/commodit/i.test(x));
   }
   // Conseiller de la liste : « Nom | téléphone | email | H ou F »
   function Conseiller(opts, nom) {
@@ -529,7 +563,8 @@
     MEMOIRE, NOMS_MEMOIRE, NomClient, VoieMinuscule, Nombre, Calcul, Entier, DateFr, Aujourdhui, Formater, AideChamp,
     ValeurParDefaut, PhraseContexte, Appliquer, Connecteurs, PhraseDeListe, NettoyerParagraphe, RetirerPhrase, RetirerChamp,
     OperationsPoser, Difference, Ordre, SEP_E, SEP_C,
-    LireListes, EstTitre, SansDetail, Affiche, JoinFr, TexteChoix, AvecAnnee, Proximite, Filtrer, AvecHabitudes, Conseiller };
+    LireListes, EstTitre, SansDetail, Affiche, JoinFr, TexteChoix, AvecAnnee, Proximite, Filtrer, AvecHabitudes, Conseiller, ReperesDe,
+    Etage, NumeroEtage, AvecNumero, Singulier, SansAccent };
   if (typeof module !== 'undefined' && module.exports) module.exports = T;
   else racine.Texte = T;
 })(this);

@@ -19,7 +19,7 @@ fermer() {
 fermer
 # (copie rattachée au complément d'essai local, installé à côté de la version en ligne : manifest-essai.xml)
 rm -rf "$T/pp" && mkdir -p "$T/pp" && (cd "$T/pp" && unzip -q "$ICI/../modeles/$TYPE.pptx" \
-  && sed -i '' 's/6f4b2c1e-8a3d-4e7b-9c51-2d0a7e3f5b18/2c9e7a41-5d3b-4f86-a1e0-7b4c9d2e6f35/; s/version="0.3.0.0"/version="0.6.0.0"/' ppt/webextensions/webextension1.xml \
+  && sed -i '' 's/6f4b2c1e-8a3d-4e7b-9c51-2d0a7e3f5b18/2c9e7a41-5d3b-4f86-a1e0-7b4c9d2e6f35/; s/version="[^"]*" store="[^"]*" storeType="[^"]*"/version="0.6.0.0" store="developer" storeType="Registry"/' ppt/webextensions/webextension1.xml \
   && rm -f "$ESSAI" && zip -q -X -r "$ESSAI" '[Content_Types].xml' . -x '.*')
 open -a "Microsoft PowerPoint" "$ESSAI"
 ok=0

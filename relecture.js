@@ -109,6 +109,21 @@
     if (photoPresente && tags.PHOTO === '0') aRevoir('La photo de la façade n’est pas insérée.', null, { photo: true });
     const pb = num(tags.PRIXBAS), ph = num(tags.PRIXHAUT);
     if (pb > 0 && ph > 0 && pb >= ph) aRevoir('Le prix bas est supérieur ou égal au prix haut.', prix);
+    else if (pb > 0 && ph > 0 && (ph - pb) / pb > 0.2)
+      aRevoir(`Écart important entre le prix bas et le prix haut (${Math.round(100 * (ph - pb) / pb)} %).`, prix);
+    // (un zéro en trop ou en moins se voit au prix du m²)
+    if (pb > 0 && ph > 0 && sh > 0) {
+      const m2 = Math.round((pb + ph) / 2 / sh);
+      if (m2 < 1500 || m2 > 25000) aRevoir(`Prix au m² de ${fr(m2)} € : vérifiez le prix et la surface.`, prix);
+    }
+    if (appart && bien && !/étage|rez-de|attique/i.test(bien.t) && !restants.some((r) => /étage/i.test(r.lab)))
+      aRevoir('L’étage de l’appartement n’est pas indiqué.', bien);
+    // « de type 3 » : 2 chambres au plus (le séjour compte pour une pièce)
+    const ty = bien && /de type (\d+)/.exec(bien.t);
+    if (ty) {
+      const nch = lp.pieces.filter((p) => /^(chambre|suite)/.test(p.base)).length;
+      if (nch > Math.max(Number(ty[1]) - 1, 1)) aRevoir(`Type ${ty[1]} annoncé, mais ${nch} chambres saisies.`, lp.ou);
+    }
     if (sh > 0 && lp.total > 0 && Math.abs(lp.total - sh) / sh > 0.05)
       aRevoir(`Total des pièces : ${fr(lp.total)} ${M2} pour ${tags.SH} ${M2} habitables (écart de plus de 5 %).`, lp.ou);
     const terrain = num(tags.TERRAIN);

@@ -313,21 +313,39 @@
   }
 
   // Boutons d'un clic : les plus saisies sur ce poste (2 fois au moins), puis les pièces courantes ; 8 au plus
-  function Frequentes(opts, compte, k, appart) {
+  function Frequentes(opts, compte, k, appart, max) {
+    max = max || 8;
     const r = [];
     const vrais = (opts || []).filter((o) => !o.startsWith('--')).map((o) => o.split('|')[0].trim()).filter(Boolean);
     vrais.map((x, i) => ({ x, n: compte(x) || 0, i })).filter((o) => o.n >= 2).sort((a, b) => b.n - a.n || a.i - b.i)
-      .slice(0, 8).forEach((o) => r.push(Maj1(o.x)));
+      .slice(0, max).forEach((o) => r.push(Maj1(o.x)));
     const d = k === '+ annexe'
-      ? (appart ? ['balcon', 'loggia', 'parking couvert', 'cave n°', 'cellier', 'box'] : ['garage', 'terrasse', 'piscine', 'abri de jardin', 'terrasse couverte', 'atelier'])
-      : ['Séjour', 'Cuisine', 'Chambre', 'Salle d’eau', 'WC', 'Entrée', 'Salle de bains', 'Dressing'];
+      ? (appart ? ['balcon', 'loggia', 'terrasse', 'parking couvert', 'parking aérien', 'box', 'cave n°', 'cellier', 'jardin privatif']
+        : ['garage', 'terrasse', 'terrasse couverte', 'piscine', 'abri de jardin', 'atelier', 'carport', 'dépendance', 'pool house', 'cave', 'balcon'])
+      : ['Entrée', 'Séjour', 'Cuisine', 'Chambre', 'Salle d’eau', 'Salle de bains', 'WC', 'Dressing', 'Bureau', 'Cellier', 'Dégagement'];
     for (const o of d) {
-      if (r.length >= 8) break;
+      if (r.length >= max) break;
       if (r.some((x) => x.toLowerCase() === o.toLowerCase())) continue;
       const w = vrais.find((x) => x.toLowerCase() === o.toLowerCase());
       if (w) r.push(Maj1(w));
     }
     return r;
+  }
+
+  // Toutes les pièces (ou annexes) de la liste, des plus fréquentes aux moins fréquentes :
+  // d'abord celles que la personne utilise le plus, puis l'ordre habituel d'une visite, puis le reste de la liste
+  function Toutes(opts, compte, k, appart) {
+    const vrais = (opts || []).filter((o) => !o.startsWith('--') && !o.startsWith(';')).map((o) => o.split('|')[0].trim()).filter(Boolean);
+    const d = k === '+ annexe'
+      ? (appart ? ['balcon', 'loggia', 'terrasse', 'parking couvert', 'parking aérien', 'box', 'cave n°', 'cellier', 'jardin privatif']
+        : ['garage', 'terrasse', 'terrasse couverte', 'piscine', 'abri de jardin', 'atelier', 'carport', 'dépendance', 'pool house', 'cave', 'balcon'])
+      : ['Entrée', 'Séjour', 'Cuisine', 'Chambre', 'Salle d’eau', 'Salle de bains', 'WC', 'Dressing', 'Séjour avec cuisine ouverte', 'Bureau',
+        'Cellier', 'Dégagement', 'Salon', 'Salle à manger', 'Buanderie', 'Suite parentale', 'Palier', 'Mezzanine', 'Placard'];
+    const rang = (x) => { const i = d.findIndex((o) => o.toLowerCase() === x.toLowerCase()); return i < 0 ? d.length : i; };
+    const vus = new Set();
+    return vrais.map((x, i) => ({ x, n: compte(x) || 0, r: rang(x), i }))
+      .sort((a, b) => (b.n >= 2 ? b.n : 0) - (a.n >= 2 ? a.n : 0) || a.r - b.r || a.i - b.i)
+      .map((o) => Maj1(o.x)).filter((x) => !vus.has(x.toLowerCase()) && vus.add(x.toLowerCase()));
   }
 
   // Différences d'un texte à l'autre, paragraphe par paragraphe quand leur nombre ne change pas
@@ -347,7 +365,7 @@
 
   const P = { TexteSurfaces, SurfacesPiece, CouperSurface, Segment, SansNumero, Numeroter, Renumeroter, Ajouter, Modifier,
     Remplacer, FinListe, NouveauNiveau, NumeroNiveau, NomNiveau, NiveauxAttendus, NiveauParDefaut, ResumeNiveaux, SommeM2,
-    AnnexesM2, Totaux, SurfaceAnnexe, Frequentes, Ecarts };
+    AnnexesM2, Totaux, SurfaceAnnexe, Frequentes, Toutes, Ecarts };
   if (typeof module !== 'undefined' && module.exports) module.exports = P;
   else racine.Pieces = P;
 })(this);

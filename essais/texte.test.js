@@ -86,8 +86,32 @@ egal(T.JoinFr(['PVC', 'bois', 'aluminium']), 'PVC, bois et aluminium', 'et final
 egal(T.TexteChoix('toiture refaite en', '2019') + '/' + T.TexteChoix('toiture refaite en', ''), 'toiture refaite en 2019/toiture refaite', 'année des travaux');
 egal(T.Filtrer(['-- Titre', 'maison de ville', 'villa', 'villa d’architecte', 'portion de villa'], 'villa').join('/'), 'villa/villa d’architecte/portion de villa/maison de ville', 'filtre (« ville » approchant, comme le VBA)');
 egal(T.Filtrer(['chauffage électrique', 'électrique'], 'electriqe').join('/'), 'électrique/chauffage électrique', 'filtre approchant');
-egal(T.AvecHabitudes(['a', 'b', 'c', 'd', 'e', 'f', 'g'], (o) => ({ c: 3, f: 5 })[o]).slice(0, 4).join('/'), '-- Vos choix habituels/f/c/-- Toute la liste', 'habitudes');
+{ const x = T.AvecHabitudes(['a', 'b', 'c', 'd', 'e', 'f', 'g'], (o) => ({ c: 3, f: 5 })[o]);
+  egal(x.opts.join('/'), 'f/c/a/b/d/e/g', 'habitudes en tête, une seule fois');
+  egal(x.habit.has('f') && !x.habit.has('a'), true, 'habitudes marquées'); }
+egal(T.AvecHabitudes(['-- A', 'x', '-- B', 'y', 'z', 'u', 'v', 'w'], (o) => ({ x: 4 })[o]).opts.join('/'), 'x/-- B/y/z/u/v/w', 'intertitre vide retiré');
 egal(T.Conseiller(L.listes['conseiller'], 'conseiller essai').tel, '06.00.00.00.01', 'conseiller de la liste');
+
+// « Un appartement [exposition] [vue] comprenant : » : rien choisi -> la ligne reste « Un appartement comprenant : »
+{
+  let t = 'Un appartement [exposition] [vue] comprenant :\r[niveau] : [+ pièce].';
+  let c = T.ChercherChamp(t, 0, 'exposition'); t = joue(t, T.RetirerChamp(t, c.s, c.e, 'exposition', []));
+  c = T.ChercherChamp(t, 0, 'vue'); t = joue(t, T.RetirerChamp(t, c.s, c.e, 'vue', []));
+  egal(t, 'Un appartement comprenant :\r[niveau] : [+ pièce].', 'ligne « comprenant : » gardée');
+  let m = 'Une maison [configuration] comprenant :\r[niveau]';
+  c = T.ChercherChamp(m, 0, 'configuration'); m = joue(m, T.RetirerChamp(m, c.s, c.e, 'configuration', []));
+  egal(m, 'Une maison comprenant :\r[niveau]', 'ligne maison « comprenant : » gardée');
+}
+egal(T.ReperesDe('des commerces, des plages, de toutes commodités et du port d’Arcachon').join('/'), 'des commerces/des plages/du port d’Arcachon', 'repères depuis « à proximité »');
+egal(T.ReperesDe('').length, 0, 'repères : rien');
+
+// étages en lettres, type d'appartement à compléter par un numéro
+egal(T.Formater('étage', '8') + '/' + T.Formater('étage', '1er') + '/' + T.Formater('étage', '0') + '/' + T.Formater('étage', '21'), 'au huitième étage/au premier étage/au rez-de-chaussée/au 21e étage', 'étage tapé en chiffre');
+egal(T.Formater('étage', 'en attique'), 'en attique', 'étage de la liste inchangé');
+egal(T.NumeroEtage('au sixième étage') + '/' + T.NumeroEtage('au dernier étage'), '6/0', 'étages numérotés de la liste');
+egal(T.Formater('type d’appartement', 'T3') + '/' + T.Formater('type d’appartement', 'en duplex de type 4'), 'de type 3/en duplex de type 4', 'type d’appartement');
+egal([T.AvecNumero('de type'), T.AvecNumero('en duplex de type'), T.AvecNumero('de type studio')].join('/'), 'true/true/false', 'choix à compléter par un numéro');
+egal(T.Affiche('en duplex de type'), 'en duplex de type …', 'affichage « … »');
 
 console.log(`${n - ko}/${n} essais réussis`);
 process.exit(ko ? 1 : 0);
