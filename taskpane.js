@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.17.0';
+const VERSION = '0.17.1';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -107,6 +107,16 @@ async function lireTags(ctx) {
   await ctx.sync();
   E.tags = {};
   noms.forEach((n, i) => { E.tags[n] = it[i].isNullObject ? '' : it[i].value; });
+  surfacesDuTexte();
+}
+// surface habitable et terrain : ce qui est écrit dans l'avis fait foi (corrigé à la main dans la diapo, par ex.)
+function surfacesDuTexte() {
+  const t = (E.textes || []).filter(Boolean).join('\n');
+  const lire = (re) => { const m = re.exec(t); return m ? m[1].replace(/[\s\u00a0\u202f]+/g, ' ').trim() : ''; };
+  const sh = lire(/surface habitable de ([0-9][0-9\s\u00a0\u202f.,]*?)\s*m²/i);
+  const te = lire(/parcelle de ([0-9][0-9\s\u00a0\u202f.,]*?)\s*m²/i);
+  if (sh) E.tags.SH = sh;
+  if (te) E.tags.TERRAIN = te;
 }
 
 // Habitudes (les choix les plus pris remontent en tête), gardées sur ce poste
@@ -582,6 +592,7 @@ async function suivant() {
   await PowerPoint.run(async (ctx) => {
     const t0 = performance.now();
     let doc = await lireAvis(ctx);
+    E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     await lireTags(ctx);          // (avant prochain : la photo déjà posée n'est plus demandée)
     let c = prochain(doc, E.pos);
     // (sécurité : le même champ revient alors qu'il a été traité -> on le saute)
@@ -1599,6 +1610,7 @@ async function relire() {
   message('');
   await PowerPoint.run(async (ctx) => {
     const doc = await lireAvis(ctx);
+    E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     await lireTags(ctx);
     const textes = doc.flatMap((p) => p.formes.filter((f) => f.text).map((f) => ({ page: p.n, text: f.text, cle: f.cle })));
     const restants = champsRestants(doc).map((r) => ({ lab: T.LibelleChamp(r.lab), page: r.page.n, cle: r.forme.cle, r }));
