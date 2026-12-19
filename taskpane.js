@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.16.0';
+const VERSION = '0.17.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -695,6 +695,7 @@ function dessinerQuartier() {
 function champSaisie() { return E.champ && E.champ.k.startsWith('autres') ? $('saisieLongue') : $('saisie'); }
 
 function afficherChamp(doc, c) {
+  lancerParcelle();
   vue('vChamp');
   document.querySelector('main').scrollTop = 0;
   const restants = champsRestants(doc);
@@ -735,6 +736,7 @@ function afficherChamp(doc, c) {
   if (c.k === 'nombre de lots') v = coproAvis(3);
   if (c.k === 'nombre de lots d’habitation') v = coproAvis(4);
   if (c.k === 'nombre de lots de stationnement') v = coproAvis(5);
+  if (CHAMPS_PARCELLE.includes(c.k) && !v) v = valeurParcelle(c.k, PA.res);
   if (c.k === 'adresse') E.adrProp = null;
   if (c.k === 'niveau') v = P.NiveauParDefaut(P.NumeroNiveau(c.forme.text, c.s), E.tags.CONFIG, E.tags.TYPE === 'appartement');
   if (E.precedente && E.precedente.act === 'ok' && E.precedente.v.trim()) v = E.precedente.v;
@@ -743,6 +745,7 @@ function afficherChamp(doc, c) {
   if (c.k === 'adresse') preparerAdresses();
   if (!champSaisie().placeholder) champSaisie().placeholder = indiceDe(c.k);
   montrerQuartier(c.k === 'prix bas' || c.k === 'prix haut');
+  proposerParcelle(c);
   $('blocPieces').hidden = !EST_PIECES(c.k);
   if (!EST_PIECES(c.k)) $('vChamp').classList.remove('modePieces');
   $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : c.photo ? 'Insérer la photo ›' : 'Valider ›';
@@ -1475,10 +1478,56 @@ async function boutonConnexion() {
   if (E.champ) preparerChoix(E.champ.k, $('saisie').value);
 }
 
+// ---------- maison : terrain et année de construction d'après l'adresse (parcelle.js, données publiques) ----------
+const PA = { cle: '', res: null, prom: null };
+const CHAMPS_PARCELLE = ['surface du terrain', 'année de construction'];
+function lancerParcelle() {
+  if (E.essai || !window.Parcelle || E.tags.TYPE === 'appartement') return null;
+  const ok = (x) => x && !/[\[\]]/.test(x);
+  if (!ok(E.tags.ADRESSE) || !ok(E.tags.CPVILLE)) return null;
+  const adr = E.tags.ADRESSE + ' ' + E.tags.CPVILLE;
+  if (PA.cle !== adr) {
+    PA.cle = adr; PA.res = null;
+    PA.prom = Parcelle.Chercher(adr)
+      .then((r) => { if (PA.cle === adr) PA.res = r; return r; })
+      .catch((e) => { log('Terrain et année de construction : ' + e.message, true); return null; });
+  }
+  return PA.prom;
+}
+function valeurParcelle(k, r) {
+  if (!r) return '';
+  if (k === 'surface du terrain' && r.terrain) return String(r.terrain);
+  if (k === 'année de construction' && r.annee) return String(r.annee);
+  return '';
+}
+function aideParcelle(k) {
+  const r = PA.res;
+  if (!r || !CHAMPS_PARCELLE.includes(k)) return '';
+  const n = (x) => Number(x).toLocaleString('fr-FR');
+  // (adresse trouvée écrite autrement que celle tapée : on la montre, pour vérifier que c'est la bonne)
+  const autre = A.CleAdresse(r.label.replace(/\s\d{5}\s.*$/, '')) !== A.CleAdresse(E.tags.ADRESSE) ? ` (trouvé au ${r.label})` : '';
+  if (k === 'surface du terrain' && r.terrain)
+    return 'Cadastre : ' + r.parcelles.map((x) => `parcelle ${x.court}, ${n(x.m2)} m²`).join(' + ') + autre;
+  if (k === 'année de construction' && r.annee) return 'Base des bâtiments : construit en ' + r.annee + autre;
+  return '';
+}
+// remplit la case du terrain ou de l'année quand la recherche répond après l'affichage du champ
+function proposerParcelle(c) {
+  if (!CHAMPS_PARCELLE.includes(c.k)) return;
+  const p = lancerParcelle();
+  if (!p || PA.res) return;
+  p.then((r) => {
+    if (E.champ !== c || champSaisie().value) return;
+    const v = valeurParcelle(c.k, r);
+    if (v) { champSaisie().value = v; preparerChoix(c.k, v); }
+    $('aide').textContent = aideDe(c.k); $('aide').hidden = !$('aide').textContent;
+  });
+}
+
 // texte d'aide : seulement ce qui apporte une information (registre des copropriétés, format de la photo)
 function aideDe(k) {
   if (k === 'photo de la façade') return 'JPEG ou PNG.';
-  return aideCopro(k);
+  return aideParcelle(k) || aideCopro(k);
 }
 // l'exemple de saisie va dans la case elle-même, pas dans une phrase au-dessus
 function indiceDe(k) {
