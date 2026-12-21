@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.17.1';
+const VERSION = '0.18.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -102,12 +102,24 @@ function aideCopro(k) {
   return '';
 }
 async function lireTags(ctx) {
-  const noms = [...new Set(['TYPE', 'PHOTO'].concat(T.NOMS_MEMOIRE))];
+  const noms = [...new Set(['TYPE', 'PHOTO', 'AVIS_FAITS'].concat(T.NOMS_MEMOIRE))];
   const it = noms.map((n) => { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); return t; });
   await ctx.sync();
   E.tags = {};
   noms.forEach((n, i) => { E.tags[n] = it[i].isNullObject ? '' : it[i].value; });
   surfacesDuTexte();
+}
+// avancement gardé dans l'avis (pages des champs déjà remplis) : en rouvrant un avis commencé,
+// la barre et le pourcentage reprennent où on en était
+async function garderAvancement(ctx) {
+  const avant = E.tags.AVIS_FAITS || '';
+  if (!E.avancementLu && !E.faits.length && avant) E.faits = avant.split(',').map(Number).filter(Boolean).map((page) => ({ page, lab: '', v: '' }));
+  E.avancementLu = true;   // (une seule fois, à l'ouverture : « Précédent » jusqu'au début ne doit pas tout recharger)
+  const now = E.faits.map((x) => x.page).join(',');
+  if (now === avant) return;
+  if (now) ctx.presentation.tags.add('AVIS_FAITS', now); else ctx.presentation.tags.delete('AVIS_FAITS');
+  await ctx.sync();
+  E.tags.AVIS_FAITS = now;
 }
 // surface habitable et terrain : ce qui est écrit dans l'avis fait foi (corrigé à la main dans la diapo, par ex.)
 function surfacesDuTexte() {
@@ -577,6 +589,12 @@ function vue(nom) {
   $('navPages').hidden = $('btnMenu').hidden = nom !== 'vChamp';
   $('hPage').hidden = nom === 'vChamp';
   $('bandeauAgence').hidden = nom !== 'vAccueil' || connecteAgence();
+  // (accueil : mise en page centrée, icône de maison, pas de barre de progression)
+  document.body.classList.toggle('accueil', nom === 'vAccueil');
+  document.body.classList.toggle('finR', nom === 'vFin' || nom === 'vRelecture');
+  document.body.classList.remove('sansTitre');   // (fin complète et relecture : pas de titre, la carte suffit)
+  if (nom === 'vAccueil') { titreIcone('home-2'); majEtapes(null); }
+  if (nom !== 'vChamp') $('etapeNom').textContent = '';
   if (nom !== 'vChamp') ouvrirMenu(false);
 }
 function connecteAgence() { const ag = AG(); return !!(ag && ag.connecte()); }
@@ -594,6 +612,7 @@ async function suivant() {
     let doc = await lireAvis(ctx);
     E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     await lireTags(ctx);          // (avant prochain : la photo déjà posée n'est plus demandée)
+    await garderAvancement(ctx);
     let c = prochain(doc, E.pos);
     // (sécurité : le même champ revient alors qu'il a été traité -> on le saute)
     if (c && E.sig && E.sig === `${c.forme.cle}|${c.s}|${c.forme.text}`) { E.pos.saut++; c = prochain(doc, E.pos); }
@@ -646,7 +665,9 @@ function majEtapes(doc, pageN, restants) {
   const reste = new Set((restants || []).map((r) => r.page.n));
   // seulement les pages qui ont des champs à remplir (les pages de texte fixe ne comptent pas)
   E.pagesC = new Set([...(E.pagesC || []), ...reste, ...E.faits.map((x) => x.page)]);
-  $('etapeNom').textContent = pageN ? nomPage(doc.find((p) => p.n === pageN)) : '';
+  let nom = '';
+  for (let i = doc.findIndex((p) => p.n === pageN); pageN && i >= 0 && !nom; i--) nom = nomPage(doc[i]);
+  $('etapeNom').textContent = nom;
   d.innerHTML = doc.filter((p) => E.pagesC.has(p.n))
     .map((p) => `<span class="${p.n === pageN ? 'ici' : !reste.has(p.n) ? 'fait' : ''}" title="Page ${p.n}"></span>`).join('');
 }
@@ -771,8 +792,8 @@ function afficherChamp(doc, c) {
   // sur cette page : champs faits, celui-ci, ceux qui restent
   const ul = $('surPage');
   ul.innerHTML = '';
-  const ici = E.faits.filter((x) => x.page === c.page.n);
-  for (const x of ici) ul.appendChild(ligne(x.lab, x.v, 'fait'));
+  const ici = E.faits.filter((x) => x.page === c.page.n && x.lab);   // (avancement repris à l'ouverture : sans libellés, pas listé)
+  for (const x of ici) if (x.lab) ul.appendChild(ligne(x.lab, x.v, 'fait'));
   const reste = restants.filter((r) => r.page.n === c.page.n);
   for (const r of reste) {
     const moi = r.forme.cle === c.forme.cle && r.s === c.s;
@@ -1567,8 +1588,9 @@ function ligne(lab, v, cls) {
 function afficherFin(doc) {
   vue('vFin');
   const rest = champsRestants(doc);
-  $('hPage').textContent = 'Votre avis de valeur';
+  $('hPage').textContent = 'Fin';
   $('hTitre').textContent = rest.length ? 'Champs passés' : 'Avis complet';
+  document.body.classList.toggle('sansTitre', !rest.length);
   titreIcone(rest.length ? 'pencil' : 'checks'); majEtapes(doc, 0, rest);
   $('hPctN').textContent = rest.length ? Math.round(100 * E.faits.length / (E.faits.length + rest.length)) + ' %' : '100 %';
   $('hRestants').textContent = rest.length ? `${rest.length} à remplir` : '';
@@ -1581,18 +1603,18 @@ function afficherFin(doc) {
   if (!rest.length) {
     const tg = E.tags, net = (x) => (x && !/[\[\]]/.test(x) ? x : '');
     const esc = (x) => String(x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
-    const cases = [];
-    const bien = tg.TYPE === 'appartement' ? 'Appartement' : 'Maison';
-    cases.push([bien, net(tg.CONFIG) || 'type de bien']);
-    if (net(tg.SH)) cases.push([tg.SH + ' m²', 'habitables']);
-    if (tg.TYPE !== 'appartement' && net(tg.TERRAIN)) cases.push([tg.TERRAIN + ' m²', 'de terrain']);
-    if (net(tg.PRIXBAS) || net(tg.PRIXHAUT)) cases.push([[net(tg.PRIXBAS), net(tg.PRIXHAUT)].filter(Boolean).join(' – ') + ' €', 'valeur estimée', 'large']);
-    $('resume').innerHTML = `<div class="coche">${window.Icone ? Icone('circle-check', 44) : ''}</div>`
-      + `<div class="rNom">${esc([net(tg.CIVILITE), net(tg.NOM)].filter(Boolean).join(' '))}</div>`
-      + `<div class="rAdr">${esc([net(tg.ADRESSE), net(tg.CPVILLE)].filter(Boolean).join(', '))}</div>`
-      + `<div class="rGrille">${cases.map(([v, l, cl]) => `<div class="${cl || ''}"><b>${esc(v)}</b><small>${esc(l || '')}</small></div>`).join('')}</div>`;
+    const cases = casesBien(tg);
+    const qui = [[net(tg.CIVILITE), net(tg.NOM)].filter(Boolean).join(' '), [net(tg.ADRESSE), net(tg.CPVILLE)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+    const prix = prixAffiche(tg);
+    $('resume').innerHTML = `<div class="coche">${window.Icone ? Icone('circle-check', 40) : ''}</div>`
+      + '<div class="rTitre">Avis complet</div>'
+      + `<div class="rAdr">${esc(qui)}</div>`
+      + (prix ? `<div class="rPrix">${esc(prix)}</div><div class="rPrixL">valeur estimée</div>` : '')
+      + `<div class="rGrille" style="--n:${cases.length}">${cases.map(([v, l]) => `<div><b>${esc(v)}</b><small>${esc(l)}</small></div>`).join('')}</div>`;
+    $('resume').appendChild($('btnRelire'));
     animer($('resume'));
   }
+  if (rest.length) $('vFin').querySelector('.carte').appendChild($('btnRelire'));
   const ul = $('finListe');
   ul.innerHTML = '';
   for (const r of rest.slice(0, 60)) {
@@ -1601,6 +1623,19 @@ function afficherFin(doc) {
     ul.appendChild(li);
   }
   log(`Fin du parcours : ${rest.length} champ(s) restant(s).`);
+}
+
+// résumé du bien : type, surface, terrain (maison) ; la valeur à part, en grand
+const netT = (x) => (x && !/[\[\]]/.test(x) ? x : '');
+function casesBien(tg) {
+  const c = [[tg.TYPE === 'appartement' ? 'Appartement' : 'Maison', netT(tg.CONFIG) || 'type de bien']];
+  if (netT(tg.SH)) c.push([tg.SH + ' m²', 'habitables']);
+  if (tg.TYPE !== 'appartement' && netT(tg.TERRAIN)) c.push([tg.TERRAIN + ' m²', 'terrain']);
+  return c;
+}
+function prixAffiche(tg) {
+  const p = [netT(tg.PRIXBAS), netT(tg.PRIXHAUT)].filter(Boolean);
+  return p.length ? p.join(' – ') + ' €' : '';
 }
 
 // ---------- relecture (Relecture du VBA) ; le PDF se fait à la main dans PowerPoint ----------
@@ -1623,8 +1658,9 @@ async function relire() {
     REL.restants = restants.length;
   });
   vue('vRelecture');
-  $('hPage').textContent = 'Votre avis de valeur';
+  $('hPage').textContent = 'Relecture';
   $('hTitre').textContent = 'Relecture';
+  document.body.classList.add('sansTitre');
   titreIcone('checklist');
   $('relContexte').textContent = '';
   const remplir = (ul, items, f) => {
@@ -1636,9 +1672,29 @@ async function relire() {
       ul.appendChild(li);
     }
   };
-  remplir($('relInfos'), REL.infos, (li, x) => { const b = document.createElement('b'); b.textContent = x.titre; li.append(b, ' ' + x.v); });
+  // le résumé : client, adresse, valeur en grand, puis le bien, les surfaces, la date et le conseiller ; un clic va au texte dans l'avis
+  const carte = $('relInfos');
+  carte.innerHTML = '';
+  const el = (cl, txt, x) => {
+    const d = document.createElement('div'); d.className = cl;
+    if (typeof txt === 'string') d.textContent = txt; else d.append(...txt);
+    if (x && (x.cle || x.r)) { d.classList.add('va'); d.onclick = () => garde(() => (x.r ? aller(x.r) : allerForme(x.cle))); d.title = x.page ? 'Page ' + x.page : ''; }
+    carte.appendChild(d);
+  };
+  const inf = (t) => REL.infos.find((x) => x.titre === t) || { v: '' };
+  el('rNom', inf('Client').v, inf('Client'));
+  el('rAdr', inf('Adresse').v, inf('Adresse'));
+  el('rPrix', prixAffiche(E.tags) || inf('Prix').v, inf('Prix'));
+  el('rPrixL', 'valeur estimée');
+  for (const t of ['Bien', 'Surfaces', 'Date', 'Conseiller']) {
+    const x = inf(t), s = document.createElement('small'), v = document.createElement('span');
+    s.textContent = t; v.textContent = x.v;
+    el('rInfo', [s, v], x);
+  }
   remplir($('relRevoir'), REL.revoir, (li, x) => { li.textContent = x.t; });
   $('blocRevoir').hidden = !REL.revoir.length;
+  $('relRien').hidden = !!REL.revoir.length;
+  $('relRevoirN').textContent = REL.revoir.length > 1 ? `${REL.revoir.length} points à revoir` : 'Un point à revoir';
   log(`Relecture : ${REL.revoir.length} point(s) à revoir.`);
 }
 async function allerForme(cle) {
@@ -1781,7 +1837,7 @@ function arreter() {
   vue('vAccueil');
   $('hPage').textContent = 'Sélika Immobilier';
   $('hTitre').textContent = 'Avis de valeur';
-  titreIcone(''); majEtapes(null);
+  majEtapes(null);
   $('accueilTexte').textContent = '';
   $('btnReprendre').hidden = false;
   $('reprendreInfo').textContent = 'Au premier champ vert restant';

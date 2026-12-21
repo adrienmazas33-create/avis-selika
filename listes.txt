@@ -41,13 +41,8 @@ Succession
 villa
 maison
 villa arcachonnaise
-villa de style arcachonnais
 villa d’architecte
 maison de ville
-maison à ossature bois
-maison de pêcheur
-villa de plain-pied de style arcachonnais
-portion de villa
 
 [villa ou maison]
 villa

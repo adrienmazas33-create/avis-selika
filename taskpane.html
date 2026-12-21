@@ -293,23 +293,99 @@
   #choix li, .tuilesP button, .pastille { transition: background-color .15s, color .15s, transform .1s; }
   #choix li:active, .tuilesP button:active, .pastille:active { transform: scale(.96); }
   @media (prefers-reduced-motion: reduce) { .entre, .resume .coche { animation: none; } }
+  /* ---------- finitions (21/12/2026) ---------- */
+  /* en-tête : « p. 4 » calé à gauche, nom de la partie à côté, flèches discrètes */
+  header .haut { justify-content: flex-start; }
+  header .droite { margin-left: auto; }
+  .nav { align-items: center; gap: 2px; }
+  .pastille.fleche { border: 0; background: none; min-width: 20px; padding: 0 4px; color: var(--gris); font-size: 15px; }
+  .pastille.fleche:hover { color: var(--vertf); }
+  .pastille.fleche:disabled { display: none; }
+  .etapeNom { margin: 0 0 0 4px; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--gris);
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .etapeNom::first-letter { text-transform: uppercase; }
+  /* progression : pages faites en vert, page en cours en jaune Sélika, à venir en gris */
+  .etapesC span { background: #dde4e1; }
+  .etapesC span.fait { background: var(--vertf); }
+  .etapesC span.ici { background: #F2D600; }
+  /* choix pris : coche */
+  #choix:not(.tuilesC) li.cur:not(:has(.cb))::after { content: "✓"; font-weight: 700; margin-left: 8px; }
+  /* vert de marque, loupe dans la recherche */
+  .principal, .principal:hover { background: var(--vertf); }
+  .principal:hover { background: #006a51; }
+  #saisie[placeholder^="Rechercher"] { padding-left: 36px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238a9893' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='M21 21l-6-6'/%3E%3C/svg%3E") no-repeat 12px center; }
+  /* pied : séparateurs alignés */
+  .sous { align-items: center; gap: 6px; }
+  .sous .sep { color: #b9c0bd; line-height: 1; }
+  /* accueil : centré, titre de l'avis en italique, tuiles avec flèche, connexion en bas */
+  body.accueil header .haut, body.accueil .etapesC { display: none; }
+  body.accueil header { padding-top: 26px; }
+  body.accueil .titreC { flex-direction: column; gap: 8px; text-align: center; }
+  body.accueil .titreC .rond { width: 58px; height: 58px; background: #fff; box-shadow: 0 0 0 1px #e3e9e6; }
+  body.accueil .titreC .rond svg { width: 28px; height: 28px; }
+  body.accueil header h1 { font-family: Georgia, "Times New Roman", serif; font-style: italic; font-weight: 400; font-size: 24px; color: var(--vertf); }
+  body.accueil .titreC::after { content: "Sélika Immobilier"; font-size: 12px; color: var(--gris); margin-top: -6px; }
+  body.accueil main { display: flex; flex-direction: column; padding-top: 18px; }
+  body.accueil #bandeauAgence { order: 9; margin: auto 0 0; padding-top: 14px; text-align: center; }
+  .tuile::after { content: "›"; margin-left: auto; font-size: 22px; font-weight: 400; color: #9aa4a0; line-height: 1; }
+  .tuile > span:last-of-type { flex: 1; }
+  /* longues listes : fondu au-dessus du bouton (il reste des choix plus bas) */
+  footer { position: relative; }
+  footer::before { content: ""; position: absolute; left: 0; right: 0; top: -28px; height: 28px; pointer-events: none;
+                   background: linear-gradient(rgba(243, 246, 245, 0), var(--fond)); }
+  /* menu ⋯ : une icône par action, « Arrêter » à part */
+  #menu .actions .lien { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 2px; text-decoration: none; }
+  #menu .actions .lien span { display: inline-flex; color: var(--gris); }
+  #menu .actions .lien span svg { width: 17px; height: 17px; }
+  #menu .actions .lien:hover span { color: var(--vertf); }
+  #menu .actions .arreter { margin-top: 4px; border-top: 1px solid #eef2f0; padding-top: 10px; }
+  #menu .actions .arreter span, #menu .actions .arreter:hover span { color: var(--rouge); }
+  /* fin et relecture (21/12/2026) : pastille en haut, résumé avec la valeur en avant, points à revoir en premier */
+  body.finR #hPage { background: var(--vertf); color: #fff; border-radius: 13px; padding: 0 10px; height: 26px; line-height: 26px; font-weight: 600; }
+  body.sansTitre .titreC { display: none; }
+  #vFin .carte, #vRelecture .carte { background: none; box-shadow: none; padding: 0; }
+  .resume, .relCarte { background: var(--carteC); border-radius: 14px; padding: 14px; box-shadow: 0 0 0 1px #e3e9e6; text-align: center; }
+  .resume .rTitre { font-size: 17px; font-weight: 600; margin-top: 4px; }
+  .resume .rAdr, .relCarte .rAdr { font-size: 12px; color: var(--gris); margin-top: 2px; }
+  .rPrix { font-size: 23px; font-weight: 700; color: var(--vertf); margin-top: 14px; letter-spacing: -.01em; }
+  .rPrixL { font-size: 11px; color: var(--gris); }
+  .rGrille { grid-template-columns: repeat(var(--n, 2), 1fr); }
+  .resume .principal { margin-top: 14px; }
+  .relCarte { text-align: left; }
+  .relCarte .rNom { text-align: center; font-size: 16px; font-weight: 600; }
+  .relCarte .rAdr, .relCarte .rPrix, .relCarte .rPrixL { text-align: center; }
+  .relCarte .rPrix { font-size: 20px; margin-top: 10px; }
+  .relCarte .rInfo { margin-top: 10px; padding: 6px 8px; border-radius: 8px; font-size: 12.5px; line-height: 1.35; }
+  .relCarte .rInfo small { display: block; font-size: 10.5px; color: var(--gris); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 1px; }
+  .relCarte .rInfo span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .relCarte .va { cursor: pointer; } .relCarte .va:hover { background: #F3F8F5; }
+  #blocRevoir .titre { font-size: 11px; color: var(--gris); text-transform: uppercase; letter-spacing: .04em; margin: 0 2px 6px; }
+  .revoirC { list-style: none; margin: 0 0 12px; padding: 0; }
+  .revoirC li { display: flex; align-items: center; gap: 9px; background: #FFF4E5; color: #7a4a00; border-radius: 10px; padding: 9px 10px; margin-bottom: 5px; font-size: 12.5px; line-height: 1.35; }
+  .revoirC li::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #E08A1E; }
+  .revoirC li.va { cursor: pointer; } .revoirC li.va::after { content: "›"; margin-left: auto; font-size: 18px; color: #b98a4a; line-height: 1; }
+  .revoirC li.va:hover { background: #FFEBCF; }
+  .rienRevoir { display: flex; align-items: center; gap: 8px; color: var(--vertf); font-weight: 600; font-size: 13px; margin: 0 2px 12px; }
+  .rienRevoir span { display: inline-flex; }
+  #vRelecture .sous { margin-top: 12px; }
 </style>
 </head>
 <body>
 <header>
   <div class="haut">
     <div class="nav" id="navPages" hidden>
-      <button class="pastille" id="btnPagePrec" aria-label="Page précédente" title="Page précédente">‹</button>
       <button class="pastille cur" id="btnPageN" title="Toutes les pages"></button>
-      <button class="pastille" id="btnPageSuiv" aria-label="Page suivante" title="Page suivante">›</button>
+      <button class="pastille fleche" id="btnPagePrec" aria-label="Page précédente" title="Page précédente">‹</button>
+      <button class="pastille fleche" id="btnPageSuiv" aria-label="Page suivante" title="Page suivante">›</button>
     </div>
     <div class="page" id="hPage">Sélika Immobilier</div>
+    <div class="etapeNom" id="etapeNom"></div>
     <div class="droite">
       <div class="pct" id="hPct" hidden><b id="hPctN">0 %</b><span id="hRestants"></span></div>
       <button class="menuBtn" id="btnMenu" aria-label="Plus d’options" title="Plus d’options" hidden>⋯</button>
     </div>
   </div>
-  <div class="etapesC" id="etapesC"></div><div class="etapeNom" id="etapeNom"></div>
+  <div class="etapesC" id="etapesC"></div>
   <div class="titreC"><span class="rond" id="hIcone"></span><h1 id="hTitre">Avis de valeur</h1></div>
   <div class="piste"><div id="barre"></div></div>
 </header>
@@ -339,10 +415,10 @@
     </div>
     <div class="astuce" id="ensuite"></div>
     <div class="actions">
-      <button class="lien" id="btnPhrase">Retirer la phrase</button>
-      <button class="lien" id="btnRelireP">Relire l’avis</button>
-      <button class="lien" id="btnConnexionMenu" hidden>Se connecter à l’agence</button>
-      <button class="lien arreter" id="btnArreter">Arrêter le remplissage</button>
+      <button class="lien" id="btnPhrase"><span data-ic="x"></span>Retirer la phrase</button>
+      <button class="lien" id="btnRelireP"><span data-ic="eye"></span>Relire l’avis</button>
+      <button class="lien" id="btnConnexionMenu" hidden><span data-ic="user"></span>Se connecter à l’agence</button>
+      <button class="lien arreter" id="btnArreter"><span data-ic="door-enter"></span>Arrêter le remplissage</button>
     </div>
     <details><summary>Journal</summary><ul id="journal"></ul></details>
   </div>
@@ -401,15 +477,13 @@
   <section id="vRelecture" hidden>
     <div class="carte">
       <p class="aide" id="relContexte"></p>
-      <ul class="rel" id="relInfos"></ul>
       <div id="blocRevoir" hidden>
-        <div class="titre">À revoir</div>
-        <ul class="rel revoir" id="relRevoir"></ul>
+        <div class="titre" id="relRevoirN">À revoir</div>
+        <ul class="revoirC" id="relRevoir"></ul>
       </div>
-      <div class="ligne">
-        <button class="lien" id="btnRelRetour">‹ Retour</button>
-        <button class="lien" id="btnRelire2">Relire à nouveau</button>
-      </div>
+      <div class="rienRevoir" id="relRien" hidden><span data-ic="circle-check"></span>Rien à revoir</div>
+      <div class="relCarte" id="relInfos"></div>
+      <div class="sous"><button class="lien" id="btnRelRetour">‹ Retour</button><span class="sep">·</span><button class="lien" id="btnRelire2">Relire à nouveau</button></div>
     </div>
   </section>
 
@@ -417,7 +491,7 @@
 
 <footer id="pied" hidden>
   <button class="principal" id="btnValider">Valider ›</button>
-  <div class="sous"><button class="lien" id="btnPrecedent">‹ Précédent</button>·<button class="lien" id="btnVide">Laisser vide</button>·<button class="lien" id="btnPasser">Passer</button></div>
+  <div class="sous"><button class="lien" id="btnPrecedent">‹ Précédent</button><span class="sep">·</span><button class="lien" id="btnVide">Laisser vide</button><span class="sep">·</span><button class="lien" id="btnPasser">Passer</button></div>
 </footer>
 
 <script>
