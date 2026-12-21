@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.18.0';
+const VERSION = '0.18.1';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -665,13 +665,17 @@ function majEtapes(doc, pageN, restants) {
   const reste = new Set((restants || []).map((r) => r.page.n));
   // seulement les pages qui ont des champs à remplir (les pages de texte fixe ne comptent pas)
   E.pagesC = new Set([...(E.pagesC || []), ...reste, ...E.faits.map((x) => x.page)]);
-  let nom = '';
-  for (let i = doc.findIndex((p) => p.n === pageN); pageN && i >= 0 && !nom; i--) nom = nomPage(doc[i]);
-  $('etapeNom').textContent = nom;
+  $('etapeNom').textContent = pageN ? nomPartie(doc, pageN) : '';
   d.innerHTML = doc.filter((p) => E.pagesC.has(p.n))
     .map((p) => `<span class="${p.n === pageN ? 'ici' : !reste.has(p.n) ? 'fait' : ''}" title="Page ${p.n}"></span>`).join('');
 }
 
+// nom de la partie d'une page : son titre, sinon celui de la dernière page titrée avant
+function nomPartie(doc, n) {
+  let nom = '';
+  for (let i = doc.findIndex((p) => p.n === n); i >= 0 && !nom; i--) nom = nomPage(doc[i]);
+  return nom;
+}
 // nom de la partie : le titre en haut de la page (« Description », « Environnement »…)
 function nomPage(p) {
   if (!p || !p.formes) return '';
@@ -699,7 +703,8 @@ async function montrerQuartier(oui) {
   const cle = [adr, type, sh].join('|');
   if (QU.cle !== cle) {
     QU.cle = cle; QU.res = null;
-    d.innerHTML = '<span class="qGris">Recherche des ventes proches…</span>';
+    d.innerHTML = '<div class="qAttente"><span class="pts"><i></i><i></i><i></i></span>Recherche des ventes proches</div>'
+      + '<div class="sk" style="width:55%;height:16px;margin-top:10px"></div><div class="sk" style="width:85%"></div><div class="sk" style="width:70%"></div>';
     try { QU.res = await Quartier.Quartier(adr, type, sh); }
     catch (e) { QU.res = { erreur: e.message }; log('Prix du quartier : ' + e.message, true); }
     if (QU.cle !== cle) return;
@@ -713,11 +718,14 @@ function dessinerQuartier() {
   const genre = r.type === 'appartement' ? 'appartements' : 'maisons';
   if (!r.mediane) { d.innerHTML = `<span class="qGris">Trop peu de ventes de ${genre} à moins de ${r.rayon} m pour donner un prix.</span>`; return; }
   const an = (x) => x.slice(0, 4);
-  let h = `<div class="qTete">${window.Icone ? Icone('map-pin', 16) : ''}<span>${r.n} ventes d’${genre}${r.proches ? ' de taille proche' : ''} à moins de ${r.rayon} m, depuis ${an(r.depuis)}</span></div>`
-    + `<div class="qPrix"><b>${euros(r.mediane)} €/m²</b><small>prix médian (la moitié entre ${euros(r.bas)} et ${euros(r.haut)})</small></div>`;
+  const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  const mois = (x) => MOIS[Number(x.slice(5, 7)) - 1] + ' ' + an(x);
+  let h = `<div class="qTete">${window.Icone ? Icone('map-pin', 16) : ''}<span>${r.n} ventes ${genre === 'maisons' ? 'de maisons' : 'd’appartements'}${r.proches ? ' de taille proche' : ''} à moins de ${r.rayon} m, depuis ${an(r.depuis)}</span></div>`
+    + `<div class="qPrix"><b>${euros(r.mediane)} €/m²</b><small>médian</small></div>`
+    + `<div class="qFourch">la moitié entre ${euros(r.bas)} et ${euros(r.haut)} €/m²</div>`;
   if (r.estimation) h += `<div class="qEstim">Pour ${String(E.tags.SH).replace('.', ',')} m² : environ <b>${euros(r.estimation)} €</b></div>`;
   if (QU.ouvert) h += '<ul class="qListe">' + r.recentes.map((v) =>
-    `<li><span>${v.date.slice(8, 10)}/${v.date.slice(5, 7)}/${an(v.date)}</span><span>${euros(v.surface)} m²</span><span>${euros(v.prix)} €</span><span>${euros(v.m2)} €/m²</span></li>`).join('') + '</ul>';
+    `<li><div><b>${euros(v.prix)} €</b><small>${euros(v.surface)} m² · ${mois(v.date)}</small></div><span>${euros(v.m2)} €/m²</span></li>`).join('') + '</ul>';
   h += `<button class="lien qPlus">${QU.ouvert ? 'Masquer les ventes' : 'Voir les dernières ventes'}</button>`
     + '<div class="qSource">Source : DVF (ventes enregistrées), Cerema. Repère indicatif, sans l’état ni la vue du bien.</div>';
   d.innerHTML = h;
@@ -1617,8 +1625,16 @@ function afficherFin(doc) {
   if (rest.length) $('vFin').querySelector('.carte').appendChild($('btnRelire'));
   const ul = $('finListe');
   ul.innerHTML = '';
+  let pagePrec = 0;
   for (const r of rest.slice(0, 60)) {
-    const li = ligne(T.LibelleChamp(r.lab), 'p. ' + r.page.n, 'reste');
+    if (r.page.n !== pagePrec) {
+      pagePrec = r.page.n;
+      const t = document.createElement('li'); t.className = 'pg';
+      const nom = nomPartie(doc, r.page.n);
+      t.textContent = 'Page ' + r.page.n + (nom ? ' · ' + nom : '');
+      ul.appendChild(t);
+    }
+    const li = ligne(T.LibelleChamp(r.lab), '', 'reste');
     li.onclick = () => garde(() => aller(r));
     ul.appendChild(li);
   }

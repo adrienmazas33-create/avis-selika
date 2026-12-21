@@ -368,6 +368,36 @@
   .rienRevoir { display: flex; align-items: center; gap: 8px; color: var(--vertf); font-weight: 600; font-size: 13px; margin: 0 2px 12px; }
   .rienRevoir span { display: inline-flex; }
   #vRelecture .sous { margin-top: 12px; }
+  /* prix du quartier en carte, ventes sur deux lignes (21/12/2026) */
+  .quartier { background: var(--carteC); box-shadow: 0 0 0 1px #e3e9e6; padding: 12px; }
+  .qPrix { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
+  .qPrix b { display: inline; font-size: 20px; } .qPrix small { font-size: 11px; color: var(--gris); }
+  .qFourch { font-size: 11px; color: var(--gris); }
+  .qEstim { background: var(--pale); border-radius: 8px; padding: 7px 9px; margin-top: 8px; }
+  .qEstim b { color: var(--vertf); }
+  .qListe { margin-top: 6px; }
+  .qListe li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid #f0f3f1; }
+  .qListe li b { font-size: 12.5px; } .qListe li small { display: block; color: var(--gris); font-size: 11px; }
+  .qListe li > span { color: var(--gris); font-size: 11.5px; }
+  .quartier .qPlus { color: var(--vertf); font-weight: 600; text-decoration: none; margin-top: 8px; }
+  /* attente : petits points et carte en pointillés */
+  .qAttente { display: flex; align-items: center; gap: 8px; color: var(--gris); }
+  .pts { display: inline-flex; gap: 4px; }
+  .pts i { width: 6px; height: 6px; border-radius: 50%; background: var(--vert); animation: pt 1s infinite ease-in-out; }
+  .pts i:nth-child(2) { animation-delay: .15s; } .pts i:nth-child(3) { animation-delay: .3s; }
+  @keyframes pt { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: none; } }
+  .sk { height: 10px; border-radius: 5px; margin-top: 7px; background: linear-gradient(90deg, #eef2f0, #e2e8e5, #eef2f0); background-size: 200% 100%; animation: sk 1.4s infinite linear; }
+  @keyframes sk { to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .pts i, .sk { animation: none; } }
+  /* champs passés : cartes cliquables rangées par page */
+  .passes { list-style: none; margin: 0 0 4px; padding: 0; }
+  .passes li.pg { font-size: 11px; color: var(--gris); text-transform: uppercase; letter-spacing: .04em; margin: 12px 2px 6px; }
+  .passes li.pg:first-child { margin-top: 2px; }
+  .passes li.reste { display: flex; align-items: center; background: var(--carteC); border-radius: 10px; padding: 10px 12px; margin-bottom: 5px;
+                     box-shadow: 0 0 0 1px #e3e9e6; cursor: pointer; font-size: 14px; }
+  .passes li.reste::after { content: "›"; margin-left: auto; font-size: 20px; color: #9aa4a0; line-height: 1; }
+  .passes li.reste:hover { box-shadow: 0 0 0 1.5px var(--vert); }
+  #finTexte { color: var(--gris); font-size: 13px; margin: 0 2px 12px; }
 </style>
 </head>
 <body>
@@ -468,7 +498,7 @@
     <div class="carte">
       <div class="resume" id="resume" hidden></div>
       <p id="finTexte"></p>
-      <ul class="liste" id="finListe"></ul>
+      <ul class="passes" id="finListe"></ul>
       <button class="principal large" id="btnRelire">Relire l’avis ›</button>
     </div>
   </section>
