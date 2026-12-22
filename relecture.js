@@ -79,27 +79,27 @@
     tags = tags || {};
     restants = restants || [];
     const infos = [], revoir = [];
-    const info = (titre, v, ou) => infos.push({ titre, v: net(v) || '(vide)', page: ou ? ou.page : 0, cle: ou ? ou.cle : '' });
+    const info = (titre, v, ou, k) => infos.push({ titre, v: net(v) || '(vide)', page: ou ? ou.page : 0, cle: ou ? ou.cle : '', k });   // (k : le champ à rouvrir d'un clic)
     const aRevoir = (t, ou, extra) => revoir.push(Object.assign({ t, page: ou ? ou.page : 0, cle: ou ? ou.cle : '' }, extra || {}));
     const appart = tags.TYPE === 'appartement';
 
-    info('Client', [tags.CIVILITE, tags.NOM].filter(Boolean).join(' '), ParagrapheAvec(textes, tags.NOM));
+    info('Client', [tags.CIVILITE, tags.NOM].filter(Boolean).join(' '), ParagrapheAvec(textes, tags.NOM), 'nom du client');
     const adr = ParagrapheAvec(textes, tags.ADRESSE);
-    info('Adresse', [tags.ADRESSE, tags.CPVILLE].filter(Boolean).join(', '), adr);
+    info('Adresse', [tags.ADRESSE, tags.CPVILLE].filter(Boolean).join(', '), adr, 'adresse');
     const bien = ParagrapheApres(textes, 'QUALIFICATION DU BIEN');
-    info('Bien', bien ? bien.t : '', bien);
+    info('Bien', bien ? bien.t : '', bien, appart ? 'type d’appartement' : 'type de bien');
     const lp = LignesPieces(textes);
     const sh = num(tags.SH);
     const s = [];
     s.push(!isNaN(sh) ? `${tags.SH} ${M2} habitables` : 'surface habitable non renseignée');
     if (lp.total > 0) s.push(`total des pièces ${fr(lp.total)} ${M2}`);
     if (lp.annexes > 0) s.push(`annexes ${fr(lp.annexes)} ${M2}`);
-    info('Surfaces', s.join(' · '), lp.ou);
+    info('Surfaces', s.join(' · '), bien || lp.ou, 'surface habitable');
     const prix = ParagrapheAvec(textes, 'valeur vénale');
-    info('Prix', tags.PRIXBAS || tags.PRIXHAUT ? `entre ${tags.PRIXBAS || '?'} € et ${tags.PRIXHAUT || '?'} €` : 'non renseigné', prix);
+    info('Prix', tags.PRIXBAS || tags.PRIXHAUT ? `entre ${tags.PRIXBAS || '?'} € et ${tags.PRIXHAUT || '?'} €` : 'non renseigné', prix, 'prix bas');
     const date = ParagrapheAvec(textes, 'Fait à');
-    info('Date', date ? date.t : '', date);
-    info('Conseiller', tags.CONSEILLER, ParagrapheAvec(textes, tags.CONSEILLER));
+    info('Date', date ? date.t : '', date, 'date de l’avis');
+    info('Conseiller', tags.CONSEILLER, ParagrapheAvec(textes, tags.CONSEILLER), 'conseiller');
 
     // points à revoir
     if (restants.length) {
@@ -108,40 +108,40 @@
     }
     if (photoPresente && tags.PHOTO === '0') aRevoir('La photo de la façade n’est pas insérée.', null, { photo: true });
     const pb = num(tags.PRIXBAS), ph = num(tags.PRIXHAUT);
-    if (pb > 0 && ph > 0 && pb >= ph) aRevoir('Le prix bas est supérieur ou égal au prix haut.', prix);
+    if (pb > 0 && ph > 0 && pb >= ph) aRevoir('Le prix bas est supérieur ou égal au prix haut.', prix, { k: 'prix bas' });
     else if (pb > 0 && ph > 0 && (ph - pb) / pb > 0.2)
-      aRevoir(`Écart important entre le prix bas et le prix haut (${Math.round(100 * (ph - pb) / pb)} %).`, prix);
+      aRevoir(`Écart important entre le prix bas et le prix haut (${Math.round(100 * (ph - pb) / pb)} %).`, prix, { k: 'prix bas' });
     // (un zéro en trop ou en moins se voit au prix du m²)
     if (pb > 0 && ph > 0 && sh > 0) {
       const m2 = Math.round((pb + ph) / 2 / sh);
-      if (m2 < 1500 || m2 > 25000) aRevoir(`Prix au m² de ${fr(m2)} € : vérifiez le prix et la surface.`, prix);
+      if (m2 < 1500 || m2 > 25000) aRevoir(`Prix au m² de ${fr(m2)} € : vérifiez le prix et la surface.`, prix, { k: 'prix bas' });
     }
     if (appart && bien && !/étage|rez-de|attique/i.test(bien.t) && !restants.some((r) => /étage/i.test(r.lab)))
-      aRevoir('L’étage de l’appartement n’est pas indiqué.', bien);
+      aRevoir('L’étage de l’appartement n’est pas indiqué.', bien, { k: 'étage' });
     // « de type 3 » : 2 chambres au plus (le séjour compte pour une pièce)
     const ty = bien && /de type (\d+)/.exec(bien.t);
     if (ty) {
       const nch = lp.pieces.filter((p) => /^(chambre|suite)/.test(p.base)).length;
-      if (nch > Math.max(Number(ty[1]) - 1, 1)) aRevoir(`Type ${ty[1]} annoncé, mais ${nch} chambres saisies.`, lp.ou);
+      if (nch > Math.max(Number(ty[1]) - 1, 1)) aRevoir(`Type ${ty[1]} annoncé, mais ${nch} chambres saisies.`, lp.ou, { k: '+ pièce' });
     }
     if (sh > 0 && lp.total > 0 && Math.abs(lp.total - sh) / sh > 0.05)
-      aRevoir(`Total des pièces : ${fr(lp.total)} ${M2} pour ${tags.SH} ${M2} habitables (écart de plus de 5 %).`, lp.ou);
+      aRevoir(`Total des pièces : ${fr(lp.total)} ${M2} pour ${tags.SH} ${M2} habitables (écart de plus de 5 %).`, lp.ou, { k: '+ pièce' });
     const terrain = num(tags.TERRAIN);
     if (!appart && terrain > 0 && sh > 0) {
       const nv = niveaux || 1;
       if (terrain < sh / nv)
         aRevoir(`Terrain de ${fr(terrain)} ${M2} pour ${fr(sh)} ${M2} habitables ${nv > 1 ? 'sur ' + nv + ' niveaux' : 'de plain-pied'} : vérifiez la surface du terrain.`,
-          ParagrapheAvec(textes, 'terrain') || bien);
+          ParagrapheAvec(textes, 'terrain') || bien, { k: 'surface du terrain' });
     }
     const sans = lp.pieces.filter((p) => !p.avecSurface).map((p) => p.nom);
     if (sans.length)
-      aRevoir(`${sans.length > 1 ? sans.length + ' pièces sans surface' : 'Pièce sans surface'} : ${sans.slice(0, 4).join(', ')}${sans.length > 4 ? '…' : ''}.`, lp.ou);
+      aRevoir(`${sans.length > 1 ? sans.length + ' pièces sans surface' : 'Pièce sans surface'} : ${sans.slice(0, 4).join(', ')}${sans.length > 4 ? '…' : ''}.`, lp.ou, { k: '+ pièce', nom: sans[0] });
     const vus = new Set(), doubles = [];
     for (const p of lp.pieces) {
       if (!p.base.startsWith('chambre')) continue;
       if (vus.has(p.base)) { if (!doubles.includes(p.base)) doubles.push(p.base); } else vus.add(p.base);
     }
-    if (doubles.length) aRevoir(`En double dans les pièces : ${doubles.join(', ')} (vérifiez la numérotation).`, lp.ou);
+    if (doubles.length) aRevoir(`En double dans les pièces : ${doubles.join(', ')} (vérifiez la numérotation).`, lp.ou, { k: '+ pièce', nom: doubles[0] });
     return { infos, revoir };
   }
 

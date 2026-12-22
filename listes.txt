@@ -351,12 +351,12 @@ peintures refaites en
 
 [état d’un élément]
 état neuf
+parfait état
 très bon état
 bon état
 assez bon état
 état moyen
 mauvais état
-parfait état
 très mauvais état
 
 [peintures]

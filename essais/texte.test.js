@@ -113,5 +113,16 @@ egal(T.Formater('type d’appartement', 'T3') + '/' + T.Formater('type d’appar
 egal([T.AvecNumero('de type'), T.AvecNumero('en duplex de type'), T.AvecNumero('de type studio')].join('/'), 'true/true/false', 'choix à compléter par un numéro');
 egal(T.Affiche('en duplex de type'), 'en duplex de type …', 'affichage « … »');
 
+// réponses retrouvées dans le texte (pour rouvrir l'outil dessus)
+const D = 'La villa est en bon état général. La couverture est en bon état. Les façades sont en très bon état. Les menuiseries sont en bon état.\rProche des commerces et de la plage.\rDistance des commerces : 300 m\rDistance de la plage : 1 200 m';
+const ent = [['état des menuiseries', '', 'bon état'], ['état des façades', '', 'très bon état'], ['état de la couverture', '', 'bon état'], ['état général', '', 'bon état général'],
+  ['à proximité', '', 'des commerces et de la plage'], ['villa ou maison', '', 'villa']];
+const rp = T.Reponses(D, ent);
+egal(rp.map((x) => x.k + '=' + D.slice(x.s, x.e + 1)).join(' | '), 'villa ou maison=villa | état général=bon état général | état de la couverture=bon état | état des façades=très bon état | état des menuiseries=bon état | à proximité=des commerces et de la plage | distance=300 | distance=1 200', 'réponses à leur place');
+egal(rp[4].s > rp[3].s, true, 'deux réponses identiques : chacune la sienne');
+egal(T.PlusProche(rp, D, D.indexOf('menuiseries')).k, 'état des menuiseries', 'clic à côté de la réponse : celle de la phrase');
+egal(T.LibelleDe('Distance de la plage : [distance] m', 23, 'distance'), 'Distance de la plage', 'distance : nom du lieu');
+egal(T.LibelleDe('Distance [repère] : [distance] m', 20, 'distance'), 'Distance', 'distance sans lieu');
+egal(T.AjusterDistances(D, ['de la plage', 'du port']).split('\r').slice(2).join('|'), 'Distance de la plage : 1 200 m|Distance du port : [distance] m', 'lieux changés : les distances suivent');
 console.log(`${n - ko}/${n} essais réussis`);
 process.exit(ko ? 1 : 0);

@@ -23,8 +23,8 @@ rm -rf "$T/pp" && mkdir -p "$T/pp" && (cd "$T/pp" && unzip -q "$ICI/../modeles/$
   && rm -f "$ESSAI" && zip -q -X -r "$ESSAI" '[Content_Types].xml' . -x '.*')
 open -a "Microsoft PowerPoint" "$ESSAI"
 ok=0
-for i in {1..30}; do
-  sleep 10
+for i in {1..6}; do
+  sleep 40   # (le scénario dure une trentaine de secondes : l’enregistrer avant la fin le relancerait)
   rm -rf "$T/out" "$T/r" && mkdir -p "$T/out" "$T/r"
   timeout 30 osascript -e "$PPT save presentation \"Essai web - auto.pptx\" in (POSIX file \"$T/out/r.pptx\") as save as Open XML presentation" >/dev/null 2>&1 || continue
   (cd "$T/r" && unzip -q -o ../out/r.pptx)

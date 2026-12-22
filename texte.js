@@ -557,6 +557,84 @@
     return null;
   }
 
+  // « Distance de la plage : [distance] m » -> « Distance de la plage » ; sinon le libellé habituel
+  function LibelleDe(t, s, lab) {
+    if (Cle(lab) === 'distance') {
+      const m = /Distance\s+([^\r\n\v\u000b:]+?)\s*:\s*$/.exec(String(t || '').slice(0, s));
+      if (m && m[1].indexOf('[') < 0) return 'Distance ' + m[1].split(NBSP).join(' ').trim();
+    }
+    return LibelleChamp(lab);
+  }
+
+  // ---------- réponses déjà écrites dans un texte (pour rouvrir l'outil dessus) ----------
+  // ordre des champs dans les modèles : deux réponses identiques (« bon état ») sont rendues chacune à son champ
+  const ORDRE = ['conseiller', 'téléphone du conseiller', 'civilité', 'nom du client', 'adresse', 'nom de la résidence', 'complément d’adresse',
+    'code postal et ville', 'date de l’échange', 'email du conseiller',
+    'type de bien', 'nom de la villa', 'année de construction', 'constructeur', 'type d’appartement', 'étage', 'immeuble', 'année de l’immeuble',
+    'nombre de lots', 'nombre de lots d’habitation', 'nombre de lots de stationnement', 'surface habitable', 'surface du terrain',
+    'configuration', 'exposition', 'vue',
+    'niveau des prestations', 'menuiseries', 'vitrage', 'volets', 'chauffage', 'isolation', 'sols', 'cuisine', 'type de pièces d’eau',
+    'pièces d’eau', 'cheminée ou poêle', 'piscine', 'équipements', 'équipements de la résidence', 'autres prestations',
+    'état général', 'travaux récents', 'état de la couverture', 'état des façades', 'peintures', 'état des peintures',
+    'état des parties communes', 'état des menuiseries', 'autres précisions sur l’état',
+    'qualificatif du quartier', 'quartier', 'à proximité', 'autres précisions sur l’environnement',
+    'prix bas', 'prix haut', 'date de l’avis'];
+  const PARTOUT_LIBRE = new Set(['villa ou maison']);   // (répété à plusieurs endroits du même texte)
+  const estLettre = (c) => !!c && /[0-9A-Za-zÀ-ÖØ-öø-ÿŒœ]/.test(c);
+  function trouverMot(t, v, de) {
+    let i = t.indexOf(v, de);
+    while (i >= 0) {
+      if (!(estLettre(v[0]) && estLettre(t[i - 1])) && !(estLettre(v[v.length - 1]) && estLettre(t[i + v.length]))) return i;
+      i = t.indexOf(v, i + 1);
+    }
+    return -1;
+  }
+  // entrees : [[champ, libellé, texte posé]] -> [{k, lab, v, s, e}] dans l'ordre du texte (e : dernier caractère)
+  function Reponses(t, entrees) {
+    const r = [];
+    if (!t) return r;
+    const parCle = new Map();
+    for (const [k, lab, v] of entrees || []) if (k && v) { if (!parCle.has(k)) parCle.set(k, []); parCle.get(k).push({ k, lab: lab || k, v }); }
+    let pos = 0;
+    for (const k of ORDRE) {
+      let mieux = null;
+      for (const x of parCle.get(k) || []) {
+        const i = trouverMot(t, x.v, pos);
+        if (i >= 0 && (!mieux || i < mieux.s || (i === mieux.s && x.v.length > mieux.v.length))) mieux = { ...x, s: i, e: i + x.v.length - 1 };
+      }
+      if (mieux) { r.push(mieux); pos = mieux.e + 1; }
+    }
+    for (const k of PARTOUT_LIBRE) for (const x of parCle.get(k) || []) {
+      for (let i = trouverMot(t, x.v, 0); i >= 0; i = trouverMot(t, x.v, i + 1))
+        if (/(^|\s)(la|une) $/i.test(t.slice(Math.max(0, i - 5), i)) && !r.some((y) => i <= y.e && i + x.v.length > y.s)) r.push({ ...x, s: i, e: i + x.v.length - 1 });
+    }
+    // distances : lues dans leur ligne (« Distance de la plage : 450 m »)
+    const re = /Distance ([^\r\n\v\u000b:\[]+?) : ([0-9][0-9 \u00a0\u202f]*?)(?=[ \u00a0]*m\b)/g;
+    let m;
+    while ((m = re.exec(t))) { const s = m.index + m[0].length - m[2].length; r.push({ k: 'distance', lab: 'distance', v: m[2], s, e: s + m[2].length - 1 }); }
+    return r.sort((a, b) => a.s - b.s);
+  }
+  // réponse la plus proche d'une position du texte (dedans, sinon dans la même phrase, sinon la plus proche)
+  function PlusProche(items, t, pos) {
+    const d = (x) => (pos >= x.s && pos <= x.e + 1 ? 0 : pos < x.s ? x.s - pos : pos - x.e);
+    const [a, b] = bornesPhrase(t, Math.min(pos, t.length - 1), Math.min(pos, t.length - 1) - 1);
+    const dedans = items.filter((x) => x.s >= a && x.e <= b + 1);
+    return (dedans.length ? dedans : items).slice().sort((x, y) => d(x) - d(y))[0] || null;
+  }
+  // Lignes « Distance … » après un changement de « à proximité » : un lieu gardé garde sa distance,
+  // un lieu retiré perd sa ligne, un lieu ajouté reçoit une ligne à remplir. -> nouveau texte
+  function AjusterDistances(t, lieux) {
+    const sep = (/[\r\n]/.exec(t) || ['\r'])[0], l = t.split(sep);
+    const est = (x) => /^\s*Distance .+ : .*m\s*$/.test(x.split(NBSP).join(' '));
+    const i = l.findIndex(est);
+    if (i < 0) return t;
+    let j = i; while (j + 1 < l.length && est(l[j + 1])) j++;
+    const vieux = l.slice(i, j + 1);
+    const net = lieux.map((x) => vieux.find((y) => y.split(NBSP).join(' ').indexOf('Distance ' + x + ' :') >= 0) || `Distance ${x} : [distance] m`);
+    if (!net.length) return t;
+    return l.slice(0, i).concat(net, l.slice(j + 1)).join(sep);
+  }
+
   const SEP_E = '␞', SEP_C = '␟';
 
   const T = { NBSP, Cle, ChercherChamp, Champs, Maj1, LibelleChamp, DebutPhrase, FinPhrase, CleListe, EstPartout, SansMajuscule,
@@ -564,7 +642,7 @@
     ValeurParDefaut, PhraseContexte, Appliquer, Connecteurs, PhraseDeListe, NettoyerParagraphe, RetirerPhrase, RetirerChamp,
     OperationsPoser, Difference, Ordre, SEP_E, SEP_C,
     LireListes, EstTitre, SansDetail, Affiche, JoinFr, TexteChoix, AvecAnnee, Proximite, Filtrer, AvecHabitudes, Conseiller, ReperesDe,
-    Etage, NumeroEtage, AvecNumero, Singulier, SansAccent };
+    Etage, NumeroEtage, AvecNumero, Singulier, SansAccent, LibelleDe, Reponses, PlusProche, AjusterDistances };
   if (typeof module !== 'undefined' && module.exports) module.exports = T;
   else racine.Texte = T;
 })(this);

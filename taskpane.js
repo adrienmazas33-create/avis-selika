@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.18.1';
+const VERSION = '0.19.0';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
@@ -254,6 +254,9 @@ function prochain(doc, pos) {
   return null;
 }
 
+// libellé d'un champ ; une distance dit de quel lieu il s'agit (« Distance de la plage »)
+function nomChamp(c) { return c.photo ? 'Photo de la façade' : T.LibelleDe(c.forme && c.forme.text, c.s, c.lab); }
+
 // Tous les champs encore à remplir, dans l'ordre
 function champsRestants(doc) {
   const r = [];
@@ -372,7 +375,7 @@ async function lireRepere(ctx, nom) {
 }
 
 function champModifiable(k) {
-  return !['', 'niveau', '+ pièce', '+ annexe', 'configuration', 'type d’appartement', 'date de l’échange'].includes(k);
+  return !['', 'niveau', '+ pièce', '+ annexe'].includes(k);
 }
 
 // Repère AVIS_CHAMPS de la forme : champ, libellé et texte posé (même format que le VBA)
@@ -386,8 +389,11 @@ async function reponsesDe(ctx, f) {
 async function noterEntree(ctx, f, k, lab, v) {
   if (!champModifiable(k) || !v) return;
   const n = [k, lab, v].join(T.SEP_C);
-  const deja = (await reponsesDe(ctx, f)).map((p) => p.join(T.SEP_C));
-  if (deja.includes(n)) return;
+  // (une seule réponse par champ dans un texte, la dernière ; sauf les lieux et les distances, un par ligne)
+  const tous = (await reponsesDe(ctx, f)), garde_ = tous.filter((p) => k === 'repère' || k === 'distance' || p[0] !== k || p[2] === v);
+  const deja = garde_.map((p) => p.join(T.SEP_C));
+  if (deja.includes(n) && garde_.length === tous.length) return;
+  if (deja.includes(n)) deja.splice(deja.indexOf(n), 1);
   f.shape.tags.add('AVIS_CHAMPS', deja.concat([n]).join(T.SEP_E));
   await ctx.sync();
 }
@@ -399,12 +405,12 @@ async function memoriser(ctx, k, v) {
 }
 
 // ---------- poser, retirer ----------
-async function poser(ctx, f, s, e, k, v) {
+async function poser(ctx, f, s, e, k, v, lab) {
   v = String(v).replace(/[\r\n]+/g, ' ').trim();
   if (!v) return retirer(ctx, f, s, e, k);
   if (k === 'nombre de lots de stationnement' && /^[0 ]+$/.test(v)) return retirer(ctx, f, s, e, k);
   v = T.Formater(k, v);
-  const lab = f.text.slice(s + 1, e);
+  lab = lab || f.text.slice(s + 1, e);   // (lab : réponse modifiée, il n'y a plus de crochets)
   const r = T.OperationsPoser(f.text, s, e, k, v);
   await executer(ctx, f, r.ops);
   await noterEntree(ctx, f, k, lab, r.valeur);
@@ -438,7 +444,7 @@ async function consequences(ctx, k, v) {
     else await sansNiveaux(ctx);
     await ctx.sync();
   }
-  if (k === 'à proximité') await poserReperes(ctx, T.ReperesDe(v));
+  if (k === 'à proximité') await (MODIF.oui ? ajusterDistances(ctx, T.ReperesDe(v)) : poserReperes(ctx, T.ReperesDe(v)));
   if (T.EstPartout(k)) await remplirPartout(ctx, k, v);
 }
 
@@ -523,12 +529,31 @@ async function sansNiveaux(ctx) {
   await retirerPartout(ctx, 'niveau');
 }
 
+// « à proximité » modifié après coup : les lignes « Distance … » suivent
+async function ajusterDistances(ctx, lieux) {
+  for (const p of await lireAvis(ctx)) for (const f of p.formes) {
+    if (!f.text || f.text.indexOf('Distance ') < 0) continue;
+    const nt = T.AjusterDistances(f.text, lieux);
+    if (nt === f.text) continue;
+    await ecrire(ctx, f, nt);
+    for (const x of lieux) await noterEntree(ctx, f, 'repère', 'repère', x);
+  }
+}
+
 // Ce qui est saisi une fois se recopie partout (RemplirPartout)
+// (réponse modifiée après coup : les endroits où l'ancienne est écrite sont mis à jour aussi)
 async function remplirPartout(ctx, k, v) {
   const doc = await lireAvis(ctx);
   let n = 0;
   for (const p of doc) for (const f of p.formes) {
     if (!f.text) continue;
+    if (MODIF.oui) for (const x of (await repondus(ctx, f)).filter((y) => y.k === k).reverse()) {
+      const r = T.OperationsPoser(f.text, x.s, x.e, k, v);
+      if (r.valeur === x.v) continue;
+      await executer(ctx, f, r.ops);
+      await noterEntree(ctx, f, k, x.lab, r.valeur);
+      n++;
+    }
     let pos = 0, c;
     while ((c = T.ChercherChamp(f.text, pos, k))) {
       const lab = f.text.slice(c.s + 1, c.e);
@@ -547,6 +572,7 @@ async function retirerPartout(ctx, k) {
   const doc = await lireAvis(ctx);
   for (const p of doc) for (const f of p.formes) {
     if (!f.text) continue;
+    if (MODIF.oui) for (const x of (await repondus(ctx, f)).filter((y) => y.k === k).reverse()) await executer(ctx, f, T.RetirerChamp(f.text, x.s, x.e, k, []));
     let c, garde = 0;
     while ((c = T.ChercherChamp(f.text, 0, k)) && garde++ < 20) await executer(ctx, f, T.RetirerChamp(f.text, c.s, c.e, k, []));
   }
@@ -607,6 +633,7 @@ function ouvrirMenu(oui) {
 
 async function suivant() {
   message('');
+  E.modifCle = '';
   await PowerPoint.run(async (ctx) => {
     const t0 = performance.now();
     let doc = await lireAvis(ctx);
@@ -710,6 +737,17 @@ async function montrerQuartier(oui) {
     if (QU.cle !== cle) return;
   }
   dessinerQuartier();
+  if (QU.ouvert) chercherAdresses();
+}
+// les adresses se cherchent seulement quand la liste des ventes est ouverte
+async function chercherAdresses() {
+  const r = QU.res;
+  if (!r || !r.retenues || r.adresses) return;
+  r.adresses = 'cours';
+  dessinerQuartier();
+  try { const x = await Quartier.Adresses(r.retenues); r.adresses = x.ko && x.ko === x.sections ? 'erreur' : 'ok'; if (x.ko) log(`Adresses des ventes : ${x.ko} section(s) sur ${x.sections} sans réponse`, true); }
+  catch (e) { r.adresses = 'erreur'; log('Adresses des ventes : ' + e.message, true); }
+  if (QU.res === r) dessinerQuartier();
 }
 function dessinerQuartier() {
   const d = $('prixQuartier'), r = QU.res;
@@ -724,12 +762,18 @@ function dessinerQuartier() {
     + `<div class="qPrix"><b>${euros(r.mediane)} €/m²</b><small>médian</small></div>`
     + `<div class="qFourch">la moitié entre ${euros(r.bas)} et ${euros(r.haut)} €/m²</div>`;
   if (r.estimation) h += `<div class="qEstim">Pour ${String(E.tags.SH).replace('.', ',')} m² : environ <b>${euros(r.estimation)} €</b></div>`;
-  if (QU.ouvert) h += '<ul class="qListe">' + r.recentes.map((v) =>
-    `<li><div><b>${euros(v.prix)} €</b><small>${euros(v.surface)} m² · ${mois(v.date)}</small></div><span>${euros(v.m2)} €/m²</span></li>`).join('') + '</ul>';
-  h += `<button class="lien qPlus">${QU.ouvert ? 'Masquer les ventes' : 'Voir les dernières ventes'}</button>`
-    + '<div class="qSource">Source : DVF (ventes enregistrées), Cerema. Repère indicatif, sans l’état ni la vue du bien.</div>';
+  // toutes les ventes qui font le prix, de la plus récente à la plus ancienne, avec leur adresse
+  const esc = (x) => String(x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const ville = String(E.tags.CPVILLE || '').replace(/^\d+\s*/, '');
+  const memeVille = (c) => T.SansAccent(c).replace(/-/g, ' ') === T.SansAccent(ville).replace(/-/g, ' ').trim();
+  const ou = (v) => (r.adresses === 'cours' ? '<i class="sk"></i>' : v.adresse ? `<b>${esc(v.adresse)}${v.commune && ville && !memeVille(v.commune) ? ', ' + esc(v.commune) : ''}</b>`
+    : `<b class="qSans">${r.adresses === 'erreur' ? 'Adresse indisponible' : 'Adresse non communiquée'}</b>`);
+  if (QU.ouvert) h += '<ul class="qListe">' + r.retenues.map((v) =>
+    `<li><div>${ou(v)}<small>${euros(v.surface)} m² · ${mois(v.date)}</small></div><span><b>${euros(v.prix)} €</b><small>${euros(v.m2)} €/m²</small></span></li>`).join('') + '</ul>';
+  h += `<button class="lien qPlus">${QU.ouvert ? 'Masquer les ventes' : `Voir les ${r.n} ventes et leurs adresses`}</button>`
+    + '<div class="qSource">Source : DVF (ventes enregistrées), Cerema et data.gouv.fr. Repère indicatif, sans l’état ni la vue du bien.</div>';
   d.innerHTML = h;
-  d.querySelector('.qPlus').onclick = () => { QU.ouvert = !QU.ouvert; dessinerQuartier(); };
+  d.querySelector('.qPlus').onclick = () => { QU.ouvert = !QU.ouvert; dessinerQuartier(); if (QU.ouvert) chercherAdresses(); };
 }
 
 function champSaisie() { return E.champ && E.champ.k.startsWith('autres') ? $('saisieLongue') : $('saisie'); }
@@ -757,7 +801,7 @@ function afficherChamp(doc, c) {
   titreIcone(c.photo ? 'camera' : iconeDe(c.k));
   animer(document.querySelector('#vChamp .carte'));
   majEtapes(doc, c.page.n, restants);
-  $('hTitre').textContent = T.LibelleChamp(c.lab) + (nivNom ? ' · ' + nivNom.charAt(0).toLowerCase() + nivNom.slice(1) : '');
+  $('hTitre').textContent = nomChamp(c) + (nivNom ? ' · ' + nivNom.charAt(0).toLowerCase() + nivNom.slice(1) : '');
   $('hPctN').textContent = pct + ' %';
   $('hRestants').textContent = `${restants.length} à remplir`;
   $('barre').style.width = pct + '%';
@@ -788,28 +832,34 @@ function afficherChamp(doc, c) {
   proposerParcelle(c);
   $('blocPieces').hidden = !EST_PIECES(c.k);
   if (!EST_PIECES(c.k)) $('vChamp').classList.remove('modePieces');
-  $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : c.photo ? 'Insérer la photo ›' : 'Valider ›';
+  $('btnValider').textContent = EST_PIECES(c.k) ? 'Ajouter ›' : c.photo ? 'Insérer la photo ›' : c.modif ? 'Modifier ›' : 'Valider ›';
   if (EST_PIECES(c.k)) preparerPieces(c);
   // date de l'échange : case « recontacté »
-  const avecCase = c.k === 'date de l’échange';
+  const avecCase = c.k === 'date de l’échange' && !c.modif;
   $('blocCase').hidden = !avecCase;
   $('caseTexte').textContent = 'Client d’accord pour être recontacté';
   $('caseV').checked = !(E.precedente && E.precedente.act === 'ok' && E.precedente.caseV === false);
   E.precedente = null;
-  $('btnPrecedent').disabled = E.pile.length < 2 && !(EST_PIECES(c.k) && piecesSurLaLigne());
+  piedModif(c);
+  $('btnPrecedent').disabled = !c.modif && E.pile.length < 2 && !(EST_PIECES(c.k) && piecesSurLaLigne());
   // sur cette page : champs faits, celui-ci, ceux qui restent
   const ul = $('surPage');
   ul.innerHTML = '';
   const ici = E.faits.filter((x) => x.page === c.page.n && x.lab);   // (avancement repris à l'ouverture : sans libellés, pas listé)
-  for (const x of ici) if (x.lab) ul.appendChild(ligne(x.lab, x.v, 'fait'));
+  for (const x of ici) {
+    const li = ligne(x.lab, x.v, 'fait va');
+    li.title = 'Modifier';
+    li.onclick = () => garde(() => modifier({ page: c.page.n, lab: x.lab }));
+    ul.appendChild(li);
+  }
   const reste = restants.filter((r) => r.page.n === c.page.n);
   for (const r of reste) {
     const moi = r.forme.cle === c.forme.cle && r.s === c.s;
-    const li = ligne(T.LibelleChamp(r.lab), '', moi ? 'ici' : 'reste');
+    const li = ligne(nomChamp(r), '', moi ? 'ici' : 'reste');
     if (!moi) li.onclick = () => garde(() => aller(r));
     ul.appendChild(li);
   }
-  $('surPageN').textContent = `${ici.length + 1} / ${ici.length + reste.length}`;
+  $('surPageN').textContent = c.modif ? '' : `${ici.length + 1} / ${ici.length + reste.length}`;
   // les autres pages qui ont encore des champs : un clic va au premier
   const pg = $('autresPages');
   if (pg) {
@@ -819,14 +869,14 @@ function afficherChamp(doc, c) {
   for (const [n, x] of parPage) {
     const b = document.createElement('button'); b.className = 'puce';
     b.innerHTML = `<b>Page ${n}</b> · ${x.n}`;
-    b.title = `${x.n} champ${x.n > 1 ? 's' : ''} à remplir, à commencer par « ${T.LibelleChamp(x.r.lab)} »`;
+    b.title = `${x.n} champ${x.n > 1 ? 's' : ''} à remplir, à commencer par « ${nomChamp(x.r)} »`;
     b.onclick = () => garde(() => aller(x.r));
     pg.appendChild(b);
   }
   pg.parentElement.hidden = !parPage.size;
   }
   const ens = prochain(doc, { iSl: c.iSl, iSh: c.iSh, saut: c.saut + 1 });
-  $('ensuite').textContent = 'Ensuite → ' + (ens ? T.LibelleChamp(ens.lab) : 'fin de l’avis');
+  $('ensuite').textContent = 'Ensuite → ' + (ens ? nomChamp(ens) : 'fin de l’avis');
 }
 
 const SANS_LISTE = new Set();
@@ -835,6 +885,12 @@ const EST_PIECES = (k) => k === '+ pièce' || k === '+ annexe';
 // ---------- liste de choix sous la saisie (une ou plusieurs réponses) ----------
 const CH = { cl: '', opts: [], multi: false, montres: [], cur: -1, sel: new Map() };   // sel : choix coché -> année
 
+// « toiture refaite en 2019 » : l'année revient dans sa case
+function anneeDe(v, o) {
+  if (!T.AvecAnnee(o)) return '';
+  const m = /^ en (\d{4})/.exec(v.slice(v.indexOf(T.TexteChoix(o, '')) + T.TexteChoix(o, '').length));
+  return m ? m[1] : '';
+}
 function preparerChoix(k, v) {
   const cl = SANS_LISTE.has(k) ? '' : T.CleListe(k);
   let base = cl && LST.listes[cl];
@@ -865,10 +921,15 @@ function preparerChoix(k, v) {
   if (CH.multi && v && cl === 'exposition') {
     const dirs = v.replace(/^exposée? /, '').split(/, | et /).map((x) => x.trim());
     for (const o of CH.opts) if (dirs.includes(T.SansDetail(o).replace(/^exposée? /, ''))) CH.sel.set(o, '');
-  } else if (CH.multi && v) for (const o of CH.opts) if (!T.EstTitre(o) && v.indexOf(T.TexteChoix(o, '')) >= 0 && !CH.sel.has(o)) CH.sel.set(o, '');
+  } else if (CH.multi && v) for (const o of CH.opts) if (!T.EstTitre(o) && v.indexOf(T.TexteChoix(o, '')) >= 0 && !CH.sel.has(o)) CH.sel.set(o, anneeDe(v, o));
   $('blocChoix').hidden = !base;
   $('saisie').placeholder = base ? 'Rechercher ou écrire' : '';
   montrerChoix(CH.multi ? '' : '');
+  // (réponse déjà donnée : elle est montrée dans la liste)
+  if (base && !CH.multi && v && E.champ && E.champ.modif) {
+    const i = CH.montres.findIndex((o) => !T.EstTitre(o) && T.SansDetail(o) === v);
+    if (i >= 0) { CH.cur = i; $('choix').children[i].classList.add('cur'); }
+  }
 }
 
 // La phrase « [Type de pièces d’eau] [pièces d’eau] » ne cite qu'une pièce (« Salle d’eau »), pas deux ou « salles »
@@ -1104,7 +1165,12 @@ async function chargerBitmap(blob) {
     im.src = URL.createObjectURL(blob);
   });
 }
-// remplir : recadrée au centre pour couvrir tout le cadre (JPEG) ; sinon entière au centre, fond transparent (PNG)
+// une photo détourée (ronde) a des coins transparents : elle reste en PNG, le JPEG les remplirait de noir
+function coinsTransparents(c, g) {
+  const m = 2, x = c.width - 1 - m, y = c.height - 1 - m;
+  try { return [[m, m], [x, m], [m, y], [x, y]].some(([a, b]) => g.getImageData(a, b, 1, 1).data[3] < 250); } catch (e) { return false; }
+}
+// remplir : recadrée au centre pour couvrir tout le cadre (JPEG, ou PNG si elle est détourée) ; sinon entière au centre, fond transparent (PNG)
 async function imagePourCadre(blob, W, H, remplir) {
   const b = await chargerBitmap(blob);
   const bw = b.naturalWidth || b.width, bh = b.naturalHeight || b.height, r = W / H;
@@ -1115,6 +1181,16 @@ async function imagePourCadre(blob, W, H, remplir) {
     if (bw / bh > r) sw = bh * r; else sh = bw / r;
     c.width = Math.round(Math.min(sw, 1600)); c.height = Math.round(c.width / r);
     g.drawImage(b, (bw - sw) / 2, (bh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+    if (coinsTransparents(c, g)) {
+      // (en PNG une photo pèse lourd : 900 points de côté suffisent pour un portrait)
+      const k = Math.min(1, 900 / Math.max(c.width, c.height));
+      if (k === 1) return c.toDataURL('image/png').split(',')[1];
+      const d = document.createElement('canvas'), h = d.getContext('2d');
+      d.width = Math.round(c.width * k); d.height = Math.round(c.height * k);
+      h.imageSmoothingQuality = 'high';
+      h.drawImage(c, 0, 0, d.width, d.height);
+      return d.toDataURL('image/png').split(',')[1];
+    }
     return c.toDataURL('image/jpeg', 0.85).split(',')[1];
   }
   let cw = bw, ch = bh;
@@ -1150,7 +1226,8 @@ async function insererImage(ctx, pageId, nom, fabrique, garderCadre) {
   let garde = null;
   if (ancien && garderCadre && !cadre) { ancien.name = nom + ' (cadre)'; garde = ancien; }
   else if (ancien) ancien.delete();
-  if (!garde && cadre) garde = cadre;
+  if (cadre && !garderCadre) cadre.delete();
+  else if (!garde && cadre) garde = cadre;
   n.name = nom;
   n.tags.add('AVIS_IMAGE', '1');
   await ctx.sync();
@@ -1199,7 +1276,7 @@ async function repondrePhoto(act) {
     });
     E.tags.PHOTO = '1';
     E.dernier = 'Photo de la façade : posée';
-    E.faits.push({ page: c.page.n, lab: 'Photo de la façade', v: PH.fichier.name || 'posée' });
+    if (!c.modif) E.faits.push({ page: c.page.n, lab: 'Photo de la façade', v: PH.fichier.name || 'posée' });
     log('Photo de la façade : ' + (PH.fichier.name || 'posée'));
   } else {
     // (vide ou phrase : le cadre reste sans photo et n'est plus demandé)
@@ -1210,6 +1287,7 @@ async function repondrePhoto(act) {
   }
   preparerPhoto();
   E.sig = '';
+  if (c.modif) return modifFinie();
   await suivant();
 }
 
@@ -1241,7 +1319,7 @@ async function imagesConseiller(ctx, nom) {
     if (!pages.length) continue;
     const blob = await fichierConseiller(nom, suffixe);
     if (!blob) { manque.push(`${quoi} (« ${nom}${suffixe}.png »)`); continue; }
-    for (const p of pages) await insererImage(ctx, p.id, forme, (W, H) => imagePourCadre(blob, W, H, remplir), remplir);
+    for (const p of pages) await insererImage(ctx, p.id, forme, (W, H) => imagePourCadre(blob, W, H, remplir), false);
   }
   log(`Images du conseiller ${nom} : ${manque.length ? 'manque ' + manque.join(', ') : 'photo et signature posées'}`, manque.length > 0);
   if (manque.length) E.manqueConseiller = `Pour ${nom}, il manque ${manque.join(' et ')} dans le dossier des conseillers : l’image du modèle reste en place.`;
@@ -1260,6 +1338,7 @@ function preparerPieces(c) {
     const li = document.createElement('li');
     li.className = x.etat;
     li.textContent = x.nom + (x.etat === 'ok' ? ` · ${String(x.total).replace('.', ',')} m²` : x.etat === 'cours' ? ' · en cours' : '');
+    if (c.modif && x.etat === 'ok') { li.classList.add('va'); li.title = 'Modifier ce niveau'; li.onclick = () => garde(() => modifier({ cle: c.forme.cle, k: c.k, niveau: x.nom })); }
     $('niveaux').appendChild(li);
   }
   // ce qui est déjà sur la ligne : clic = corriger, ↑ = monter, × = retirer
@@ -1361,13 +1440,13 @@ function majBoutonPieces() {
   $('btnValider').textContent = PC.ed ? 'Corriger ›' : n ? 'Ajouter ›'
     : annexe ? 'Terminer les annexes ›' : niv ? 'Niveau suivant ›' : 'Terminer les pièces ›';
   // (le bouton principal fait déjà « Niveau suivant » ; « Terminer » passe en second)
-  $('btnNiveau').hidden = annexe || /plain-pied/i.test(E.tags.CONFIG) || (!n && niv);
+  $('btnNiveau').hidden = annexe || (c.modif && P.NiveauxApres(c.forme.text, c.s).length > 0) || /plain-pied/i.test(E.tags.CONFIG) || (!n && niv);
   $('btnFinPieces').hidden = annexe || !(!n && niv);
 }
 // la configuration annonce un niveau de plus que ceux déjà saisis (« à étage » : rez-de-chaussée, puis étage)
 function niveauAttendu() {
   const c = E.champ;
-  return !!c && c.k === '+ pièce' && P.NumeroNiveau(c.forme.text, c.s) < P.NiveauxAttendus(E.tags.CONFIG)
+  return !!c && c.k === '+ pièce' && P.NumeroNiveau(c.forme.text, c.s) + P.NiveauxApres(c.forme.text, c.s).length < P.NiveauxAttendus(E.tags.CONFIG)
     && P.Segment(c.forme.text, c.s).items.length > 0;
 }
 function corrigerPiece(i, it) {
@@ -1401,7 +1480,7 @@ async function actionPieces(act, i, j) {
     }
   }
   if (act === 'fin' && c.k === '+ pièce' && !PC.confirme) {
-    const att = P.NiveauxAttendus(E.tags.CONFIG), n = P.NumeroNiveau(c.forme.text, c.s);
+    const att = P.NiveauxAttendus(E.tags.CONFIG), n = P.NumeroNiveau(c.forme.text, c.s) + P.NiveauxApres(c.forme.text, c.s).length;
     if (n < att && (P.Segment(c.forme.text, c.s).items.length || nom)) {
       PC.confirme = true;
       message(`Vous avez indiqué « ${E.tags.CONFIG} », mais ${n === 1 ? 'un seul niveau est rempli' : 'seulement ' + n + ' niveaux sont remplis'}. « Niveau suivant » pour le saisir, ou « Terminer les pièces » encore une fois.`);
@@ -1413,10 +1492,19 @@ async function actionPieces(act, i, j) {
   await PowerPoint.run(async (ctx) => {
     const doc = await lireAvis(ctx);
     const f = trouverForme(doc, c.forme.cle);
-    const ch = f && T.ChercherChamp(f.text, 0, c.k);
-    if (!ch) { message('Ce champ a changé dans l’avis.'); return; }
-    let r = { t: f.text, s: ch.s, e: ch.e };
-    const avant = P.Segment(f.text, ch.s).items;
+    let r;
+    if (c.modif && !c.ecrit) {
+      // (ligne terminée rouverte : l'avis n'a pas encore bougé, le champ y revient avec la première correction)
+      if (!f || f.text !== c.brut) { message('Ce texte a changé dans l’avis : cliquez dessus à nouveau.'); return; }
+      c.snap = await instantane(ctx, doc);
+      r = P.Rouvrir(f.text, c.ligne);
+      c.ecrit = true;
+    } else {
+      const ch = f && memeChamp(f, c);
+      if (!ch) { message('Ce champ a changé dans l’avis.'); return; }
+      r = { t: f.text, s: ch.s, e: ch.e };
+    }
+    const avant = P.Segment(r.t, r.s).items;
     // pièce tapée mais pas encore ajoutée : ajoutée avant de changer de niveau ou de terminer
     if ((act === 'fin' || act === 'niveau') && nom) r = PC.ed ? P.Remplacer(r.t, r.s, r.e, c.k, PC.ed, nom, hab, utile) : P.Ajouter(r.t, r.s, r.e, c.k, nom, hab, utile);
     if (act === 'ajouter') {
@@ -1445,7 +1533,7 @@ async function actionPieces(act, i, j) {
       r = { t: P.FinListe(r.t, r.s, r.e) };
       fini = true; rappel = (c.k === '+ annexe' ? 'Annexes' : 'Pièces') + ' : terminées';
     }
-    if (fini) {
+    if (fini && !c.modif) {
       // (« Précédent » depuis le champ suivant : on retrouve les pièces saisies)
       E.pile[E.pile.length - 1] = await instantane(ctx, doc);
     }
@@ -1462,6 +1550,7 @@ async function actionPieces(act, i, j) {
   });
   if (rappel) E.dernier = rappel;
   PC.ed = 0; PC.confirme = false; PC.confirmeSurf = false;
+  if (fini && c.modif) { PC.cle = ''; return act === 'niveau' ? modifFinie('niveau') : modifFinie(); }
   if (fini) {
     E.faits.push({ page: c.page.n, lab: T.LibelleChamp(c.lab), v: rappel.split(' : ')[1] || '' });
     PC.cle = '';
@@ -1471,6 +1560,12 @@ async function actionPieces(act, i, j) {
   await rafraichirPieces();
   choisirPiece(act === 'precedent' ? nom : '');
   $('surfH').value = act === 'precedent' ? hab : ''; $('surfA').value = act === 'precedent' ? utile : '';
+}
+// le même champ [+ pièce] après une écriture (plusieurs niveaux peuvent être ouverts : même rang)
+function memeChamp(f, c) {
+  const rang = T.Champs(c.forme.text).filter((x) => x.s < c.s && T.Cle(c.forme.text.slice(x.s + 1, x.e)) === c.k).length;
+  const l = T.Champs(f.text).filter((x) => T.Cle(f.text.slice(x.s + 1, x.e)) === c.k);
+  return l[rang] || l[0] || null;
 }
 // écrit le nouveau texte d'une forme (paragraphe par paragraphe), puis remet les champs en vert
 async function ecrire(ctx, f, nt) {
@@ -1485,7 +1580,7 @@ async function rafraichirPieces() {
     const doc = await lireAvis(ctx);
     E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     const f = trouverForme(doc, E.champ.forme.cle);
-    const ch = f && T.ChercherChamp(f.text, 0, E.champ.k);
+    const ch = f && memeChamp(f, E.champ);
     if (!ch) return;
     Object.assign(E.champ, { forme: f, s: ch.s, e: ch.e });
     await lireTags(ctx);
@@ -1493,7 +1588,7 @@ async function rafraichirPieces() {
     preparerChoix(E.champ.k, '');
     preparerPieces(E.champ);
     $('btnValider').textContent = 'Ajouter ›';
-    $('btnPrecedent').disabled = E.pile.length < 2 && PC.ajoutees === 0 && !piecesSurLaLigne();
+    $('btnPrecedent').disabled = E.pile.length < 2 && PC.ajoutees === 0 && !piecesSurLaLigne() && !E.champ.modif;
   });
 }
 
@@ -1605,7 +1700,7 @@ function afficherFin(doc) {
   $('barre').style.width = rest.length ? '90%' : '100%';
   $('finTexte').textContent = rest.length
     ? 'Touchez un champ pour le remplir.'
-    : '';
+    : 'Pour corriger, cliquez sur le texte dans l’avis.';
   // avis complet : une carte résumé (client, bien, surface, prix)
   $('resume').hidden = !!rest.length;
   if (!rest.length) {
@@ -1634,7 +1729,7 @@ function afficherFin(doc) {
       t.textContent = 'Page ' + r.page.n + (nom ? ' · ' + nom : '');
       ul.appendChild(t);
     }
-    const li = ligne(T.LibelleChamp(r.lab), '', 'reste');
+    const li = ligne(nomChamp(r), '', 'reste');
     li.onclick = () => garde(() => aller(r));
     ul.appendChild(li);
   }
@@ -1658,13 +1753,14 @@ function prixAffiche(tg) {
 const RL = window.Relecture;
 let REL = null;
 async function relire() {
+  await quitterModif();
   message('');
   await PowerPoint.run(async (ctx) => {
     const doc = await lireAvis(ctx);
     E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
     await lireTags(ctx);
     const textes = doc.flatMap((p) => p.formes.filter((f) => f.text).map((f) => ({ page: p.n, text: f.text, cle: f.cle })));
-    const restants = champsRestants(doc).map((r) => ({ lab: T.LibelleChamp(r.lab), page: r.page.n, cle: r.forme.cle, r }));
+    const restants = champsRestants(doc).map((r) => ({ lab: nomChamp(r), page: r.page.n, cle: r.forme.cle, r }));
     const photo = doc.flatMap((p) => p.formes).find((f) => f.name === NOM_PHOTO);
     REL = RL.Relecture(textes, E.tags, restants, !!photo, P.NiveauxAttendus(E.tags.CONFIG));
     for (const x of REL.revoir) {
@@ -1684,7 +1780,7 @@ async function relire() {
     for (const x of items) {
       const li = document.createElement('li');
       f(li, x);
-      if (x.cle || x.r) { li.className = 'va'; li.onclick = () => garde(() => (x.r ? aller(x.r) : allerForme(x.cle))); li.title = x.page ? 'Page ' + x.page : ''; }
+      if (x.cle || x.r) { li.className = 'va'; li.onclick = () => garde(() => ouvrirPoint(x)); li.title = x.page ? 'Page ' + x.page : ''; }
       ul.appendChild(li);
     }
   };
@@ -1694,7 +1790,7 @@ async function relire() {
   const el = (cl, txt, x) => {
     const d = document.createElement('div'); d.className = cl;
     if (typeof txt === 'string') d.textContent = txt; else d.append(...txt);
-    if (x && (x.cle || x.r)) { d.classList.add('va'); d.onclick = () => garde(() => (x.r ? aller(x.r) : allerForme(x.cle))); d.title = x.page ? 'Page ' + x.page : ''; }
+    if (x && (x.cle || x.r)) { d.classList.add('va'); d.onclick = () => garde(() => ouvrirPoint(x)); d.title = x.page ? 'Page ' + x.page : ''; }
     carte.appendChild(d);
   };
   const inf = (t) => REL.infos.find((x) => x.titre === t) || { v: '' };
@@ -1713,7 +1809,15 @@ async function relire() {
   $('relRevoirN').textContent = REL.revoir.length > 1 ? `${REL.revoir.length} points à revoir` : 'Un point à revoir';
   log(`Relecture : ${REL.revoir.length} point(s) à revoir.`);
 }
+// un point ou une information de la relecture : le champ encore vert, sinon l'outil rouvert sur la réponse, sinon l'endroit dans l'avis
+async function ouvrirPoint(x) {
+  if (x.r) return aller(x.r);
+  if (x.cle) await allerForme(x.cle);
+  if (x.photo) return modifier({ photo: true });
+  if (x.k && await modifier({ cle: x.cle, k: x.k, nom: x.nom, suite: x.k === 'prix bas' ? 'prix haut' : '' }, true)) return;
+}
 async function allerForme(cle) {
+  SEL.ignorerJusqu = Date.now() + 1500;
   const [sid, shid] = cle.split('/');
   await PowerPoint.run(async (ctx) => {
     ctx.presentation.setSelectedSlides([sid]);
@@ -1731,8 +1835,8 @@ function selectionChangee() {
 }
 async function allerSelection() {
   if (Date.now() < SEL.ignorerJusqu || E.essai) return;
-  if (!E.champ && $('vFin').hidden) return;
-  let cible = null;
+  if (!E.champ && $('vFin').hidden && $('vRelecture').hidden) return;
+  let cible = null, rep = null;
   await PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.getSelectedSlides(), shapes = ctx.presentation.getSelectedShapes();
     slides.load('items/id'); shapes.load('items/id');
@@ -1743,18 +1847,194 @@ async function allerSelection() {
     const id = shapes.items[0].id, sl = slides.items[0].id;
     const doc = await lireAvis(ctx);
     const ici = champsRestants(doc).filter((r) => r.page.id === sl && (r.forme.cle === sl + '/' + id || r.forme.cle.endsWith('/' + id)));
-    if (!ici.length) return;
     // (curseur dans le texte : le champ où il se trouve, sinon le premier de la forme)
-    const deb = tr && !tr.isNullObject && typeof tr.start === 'number' ? tr.start : -1;
+    const page = doc.find((p) => p.id === sl), f = page && page.formes.find((x) => x.cle.endsWith('/' + id));
+    let deb = tr && !tr.isNullObject && typeof tr.start === 'number' ? tr.start : -1;
+    const fini = !E.champ || !!E.champ.modif;
+    // (bloc entier sélectionné : ce n'est pas un clic dans une réponse)
+    if (f && f.text && deb === 0 && tr.length >= f.text.length) deb = -1;
+    if (f && !ici.some((r) => deb >= r.s && deb <= r.e + 1)) {
+      if (!ici.length && !E.champ && (f.name === NOM_PHOTO || f.name === NOM_PHOTO + ' (cadre)')) { rep = { photo: true }; return; }
+      // (texte déjà rempli : pendant le remplissage il faut cliquer dans la réponse ; avis fini, la plus proche suffit)
+      if (f.text && (deb >= 0 || fini)) {
+        const items = await repondus(ctx, f), dedans = items.find((x) => deb >= x.s && deb <= x.e + 1);
+        const x = dedans || (!ici.length && fini ? T.PlusProche(items, f.text, Math.max(0, deb)) : null);
+        if (x) { rep = { cle: f.cle, k: x.k, s: x.s, clic: true }; return; }
+      }
+    }
+    if (!ici.length) return;
     cible = (deb >= 0 && ici.find((r) => deb >= r.s && deb <= r.e + 1)) || ici[0];
   });
+  if (rep) {
+    if (E.champ && E.champ.modif && E.modifCle === rep.cle + '|' + rep.k + '|' + rep.s) return;
+    log(`Réponse cliquée dans l’avis : ${rep.k || 'photo'}`);
+    await modifier(rep);
+    return;
+  }
   if (!cible) return;
   if (E.champ && cible.forme.cle === E.champ.forme.cle && cible.s === E.champ.s) return;
   log(`Champ cliqué dans l’avis : ${T.LibelleChamp(cible.lab)} (p. ${cible.page.n})`);
   await aller(cible);
 }
 
+// ---------- modifier une réponse déjà écrite : l'outil se rouvre dessus, l'avis ne bouge qu'à la validation ----------
+const MODIF = { oui: false };   // (vrai pendant l'écriture d'une réponse modifiée : elle est corrigée partout où elle est écrite)
+// réponses retrouvées dans un texte, avec les lignes de pièces et d'annexes : [{ k, lab, v, s, e }]
+async function repondus(ctx, f) {
+  if (!f || !f.text) return [];
+  const it = T.Reponses(f.text, await reponsesDe(ctx, f));
+  return it.concat(P.LignesFaites(f.text).map((x) => ({ ...x, lab: x.k, v: '', ligne: x }))).sort((a, b) => a.s - b.s);
+}
+// d = { cle, k, s, nom, niveau, page, lab, photo, clic, suite } : ce que l'on cherche. -> vrai si l'outil s'est rouvert
+async function modifier(d, discret) {
+  await quitterModif(true);
+  const av = E.champ && !E.champ.modif ? E.champ : (E.champ && E.champ.avant) || E.avantModif || null;
+  const retour = !$('vRelecture').hidden ? 'relire' : E.champ && E.champ.modif ? E.champ.retour : E.champ ? 'champ' : E.retourModif || 'fin';
+  let ok = false;
+  await PowerPoint.run(async (ctx) => {
+    const doc = await lireAvis(ctx);
+    E.textes = doc.flatMap((p) => p.formes.map((g) => g.text));
+    await lireTags(ctx);
+    let c = null;
+    if (d.photo) {
+      for (const p of doc) for (const f of p.formes) if (!c && f.name === NOM_PHOTO) c = { forme: f, page: p, s: -1, e: -1, lab: 'photo de la façade', k: 'photo de la façade', photo: true };
+    } else {
+      // (la forme cliquée d'abord, puis tout l'avis)
+      const formes = doc.flatMap((p) => p.formes.map((f) => ({ p, f }))).filter((x) => x.f.text && (!d.page || x.p.n === d.page));
+      formes.sort((a, b) => (b.f.cle === d.cle) - (a.f.cle === d.cle));
+      for (const { p, f } of formes) {
+        const items = (await repondus(ctx, f)).filter((x) => (d.k ? x.k === d.k : T.LibelleDe(f.text, x.s, x.lab) === d.lab));
+        let x = null;
+        if (d.s !== undefined) x = items.find((y) => y.s === d.s);
+        else if (d.niveau) x = items.find((y) => f.text.slice(y.s, y.e).split(T.NBSP).join(' ').trim().startsWith(d.niveau));
+        else if (d.nom) x = items.find((y) => pieceDeLigne(f.text, y, d.nom) > 0) || items[0];
+        else x = items[0];
+        if (!x && d.k === 'étage') x = placeEtage(f.text, await repondus(ctx, f));
+        if (!x) continue;
+        c = { forme: f, page: p, s: x.s, e: x.e, lab: x.lab, k: x.k, v: x.v, ajout: x.ajout };
+        if (x.ligne) {
+          const r = P.Rouvrir(f.text, x.ligne);
+          Object.assign(c, { ligne: x.ligne, brut: f.text, forme: { ...f, text: r.t }, s: r.s, e: r.e, lab: x.k, v: '' });
+        } else if (x.ajout) c.brut = f.text;
+        else { c.brut = f.text; c.lab = x.lab; }
+        break;
+      }
+    }
+    if (!c) return;
+    const iSl = doc.indexOf(c.page), iSh = c.page.formes.findIndex((f) => f.cle === c.forme.cle);
+    Object.assign(c, { iSl, iSh, saut: -1, modif: true, avant: av, retour, suite: d.suite || '', d });
+    ok = true;
+    E.modifCle = c.forme.cle + '|' + c.k + '|' + (d.s !== undefined ? d.s : c.s);
+    E.champ = c;
+    E.precedente = c.v ? { act: 'ok', v: valeurSaisie(c.k, c.v) } : null;
+    PC.cle = '';
+    afficherChamp(doc, c);
+    if (d.nom && c.ligne) {
+      const i = pieceDeLigne(c.brut, c.ligne, d.nom), it = P.Segment(c.forme.text, c.s).items[i - 1];
+      if (it) { corrigerPiece(i, it); setTimeout(() => { $('surfH').focus(); $('pieceChoisie').scrollIntoView({ block: 'center' }); }, 60); }
+    } else if (!d.clic) setTimeout(() => champSaisie().focus(), 50);   // (texte cliqué dans l'avis : le curseur y reste)
+    log(`Modifier : ${nomChamp(c)} (p. ${c.page.n})`);
+  });
+  if (!ok && !discret) message('Cette réponse n’est plus dans l’avis : elle a été retirée ou réécrite à la main.');
+  return ok;
+}
+// rang (1 = première) d'une pièce dans une ligne terminée ; 0 si elle n'y est pas (ou si elle a déjà sa surface alors qu'une autre du même nom n'en a pas)
+function pieceDeLigne(t, l, nom) {
+  if (!l || l.k !== '+ pièce') return 0;
+  const n = (x) => T.SansAccent(x).split(T.NBSP).join(' ').trim();
+  const r = P.Rouvrir(t, l), it = P.Segment(r.t, r.s).items;
+  const i = it.findIndex((x) => n(x.nom) === n(nom) && !x.su);
+  return (i >= 0 ? i : it.findIndex((x) => n(x.nom) === n(nom))) + 1;
+}
+// étage laissé vide puis demandé : il se remet à sa place, après « appartement de type 3 »
+function placeEtage(t, items) {
+  const ty = items.find((x) => x.k === 'type d’appartement');
+  const m = /Il s’agit d’un appartement( [^,.\r\n]*?de type \d+)?/.exec(t);
+  const p = ty ? ty.e + 1 : m ? m.index + m[0].length : -1;
+  return p < 0 ? null : { k: 'étage', lab: 'étage', v: '', s: p, e: p - 1, ajout: ', situé ' };
+}
+// texte écrit -> valeur de la case (majuscule de début de phrase retirée quand la réponse vient d'une liste)
+function valeurSaisie(k, v) {
+  v = v.split(T.NBSP).join(' ');
+  const l = LST.listes[T.CleListe(k)], b = v[0].toLowerCase() + v.slice(1);
+  return l && b !== v && !l.some((o) => v.startsWith(T.SansDetail(o))) && l.some((o) => !T.EstTitre(o) && b.startsWith(T.TexteChoix(o, ''))) ? b : v;
+}
+// pied du panneau : « Annuler » à la place de « Précédent », pas de « Passer »
+function piedModif(c) {
+  const m = !!c.modif, sansVide = m && (c.photo || EST_PIECES(c.k));
+  $('btnPrecedent').textContent = m ? '‹ Annuler' : '‹ Précédent';
+  $('btnPasser').hidden = m; $('btnPasser').previousElementSibling.hidden = m;
+  $('btnVide').hidden = sansVide; $('btnVide').previousElementSibling.hidden = sansVide;
+  $('btnPhrase').hidden = m && (c.photo || EST_PIECES(c.k) || !!c.ajout);
+}
+// écrit la réponse modifiée (act : ok, vide ou phrase) ; rend le rappel, ou null si le texte a changé entre-temps
+async function ecrireModif(ctx, c, act, v) {
+  const f = trouverForme(await lireAvis(ctx), c.forme.cle);
+  if (!f || f.text !== c.brut) { message('Ce texte a changé dans l’avis : cliquez dessus à nouveau.'); return null; }
+  const nom = nomChamp(c);
+  if (c.ajout) {
+    if (act !== 'ok' || !v.trim()) return '';
+    await executer(ctx, f, [{ pos: c.s, len: 0, txt: c.ajout + T.Formater(c.k, v.trim()) }]);
+    await noterEntree(ctx, f, c.k, c.lab, T.Formater(c.k, v.trim()));
+    return `${nom} : ${v.trim()}`;
+  }
+  if (act === 'ok' && v.trim() === valeurSaisie(c.k, c.v)) return '';   // (rien de changé)
+  MODIF.oui = true;
+  try {
+    if (act === 'phrase') { await executer(ctx, f, T.RetirerPhrase(f.text, c.s, c.e)); return `${nom} : phrase retirée`; }
+    if (act === 'ok' && v.trim()) {
+      if (CH.cl) noterHabitude(CH.cl, v);
+      const x = await poser(ctx, f, c.s, c.e, c.k, v, c.lab);
+      if (c.k === 'adresse' && E.cpPropose) { await remplirPartout(ctx, 'code postal et ville', E.cpPropose); await memoriser(ctx, 'code postal et ville', E.cpPropose); E.cpPropose = ''; }
+      return x ? `${nom} : ${x.replace(/\u00a0/g, ' ')}` : `${nom} : laissé vide`;
+    }
+    await retirer(ctx, f, c.s, c.e, c.k);
+    if (T.EstPartout(c.k)) await retirerPartout(ctx, c.k);
+    const n = T.MEMOIRE[c.k];
+    if (n) { const t = ctx.presentation.tags.getItemOrNullObject(n); t.load('value'); await ctx.sync(); if (!t.isNullObject) { ctx.presentation.tags.delete(n); await ctx.sync(); } }
+    return `${nom} : laissé vide`;
+  } finally { MODIF.oui = false; }
+}
+// la ligne de pièces rouverte et déjà corrigée se referme (les corrections restent)
+async function quitterModif(garderVue) {
+  const c = E.champ;
+  if (!c || !c.modif) return;
+  if (c.ligne && c.ecrit) {
+    await PowerPoint.run(async (ctx) => {
+      const f = trouverForme(await lireAvis(ctx), c.forme.cle), ch = f && memeChamp(f, c);
+      if (ch) await ecrire(ctx, f, P.FinListe(f.text, ch.s, ch.e));
+    });
+    E.pile = [];
+    c.ecrit = false;
+  }
+  if (!garderVue) E.champ = c.avant;
+}
+// fin d'une modification (validée ou annulée) : retour à la relecture, à la question en cours ou à l'écran de fin
+async function modifFinie(cas) {
+  const c = E.champ;
+  E.modifCle = '';
+  E.sig = '';
+  SEL.ignorerJusqu = Date.now() + 1500;   // (le texte réécrit ne doit pas rouvrir l'outil tout seul)
+  if (cas !== 'annule') E.pile = [];   // (les instantanés d'avant déferaient la modification)
+  if (cas !== 'annule' && c.suite) { const s = c.suite; E.avantModif = c.avant; E.retourModif = c.retour; E.champ = null; const ok = await modifier({ k: s }, true); E.avantModif = null; E.retourModif = ''; if (ok) return; }
+  E.champ = c.avant;
+  if (cas === 'niveau') { E.champ = null; E.pos = { iSl: c.iSl, iSh: c.iSh, saut: 0 }; E.saute = true; return suivant(); }
+  if (c.retour === 'relire') return relire();
+  if (c.avant) { E.pile.pop(); E.saute = true; return suivant(); }
+  await PowerPoint.run(async (ctx) => { const doc = await lireAvis(ctx); E.textes = doc.flatMap((p) => p.formes.map((g) => g.text)); await lireTags(ctx); afficherFin(doc); });
+}
+async function annulerModif() {
+  const c = E.champ;
+  if (c.snap && c.ecrit) await PowerPoint.run(async (ctx) => { await restaurer(ctx, c.snap); });
+  await modifFinie('annule');
+}
+function noterFait(page, lab, v) {
+  const i = E.faits.findIndex((x) => x.page === page && x.lab === lab);
+  if (i >= 0) E.faits[i].v = v;
+}
+
 async function aller(r) {
+  await quitterModif();
   if (E.champ) E.pile.pop();  // (le champ en cours n'a pas bougé : son instantané est inutile)
   E.pos = { iSl: r.iSl, iSh: r.iSh, saut: r.saut };
   E.saute = true;
@@ -1769,7 +2049,21 @@ async function repondre(act) {
   if (c.photo) return repondrePhoto(act);
   const v = champSaisie().value;
   const caseV = $('caseV').checked;
+  if (c.modif) {
+    if (act === 'passer') return annulerModif();
+    if (EST_PIECES(c.k)) return;
+  }
   if (act === 'ok' && /(^|\s)de type$/.test(v.trim())) { message('Indiquez le numéro (ex. : « ' + v.trim() + ' 3 »).'); champSaisie().focus(); return; }
+  if (c.modif) {
+    let x = null;
+    if (c.k === 'adresse') { const pr = act === 'ok' && E.adrProp && E.adrProp.rue === v.trim() ? E.adrProp : null; E.cpPropose = pr ? pr.cpv : ''; }
+    await PowerPoint.run(async (ctx) => { x = await ecrireModif(ctx, c, act, v); });
+    if (x === null) return;
+    if (x) { E.dernier = x; noterFait(c.page.n, nomChamp(c), x.split(' : ').slice(1).join(' : ')); log('Modifié : ' + x); }
+    await modifFinie();
+    if (E.manqueConseiller) { message(E.manqueConseiller); E.manqueConseiller = ''; }
+    return;
+  }
   E.pile[E.pile.length - 1].reponse = { act, v, caseV };
   let rappel = '';
   await PowerPoint.run(async (ctx) => {
@@ -1820,12 +2114,13 @@ async function repondre(act) {
   });
   if (rappel.length > 70) rappel = rappel.slice(0, 67) + '…';
   if (rappel) E.dernier = rappel;
-  if (act !== 'passer' && rappel) E.faits.push({ page: c.page.n, lab: T.LibelleChamp(c.lab), v: act === 'ok' ? rappel.split(' : ').slice(1).join(' : ') : rappel.split(' : ')[1] || '' });
+  if (act !== 'passer' && rappel) E.faits.push({ page: c.page.n, lab: nomChamp(c), v: act === 'ok' ? rappel.split(' : ').slice(1).join(' : ') : rappel.split(' : ')[1] || '' });
   await suivant();
   if (E.manqueConseiller) { message(E.manqueConseiller); E.manqueConseiller = ''; }
 }
 
 async function precedent() {
+  if (E.champ && E.champ.modif) return annulerModif();
   // pièces ajoutées à ce champ : « Précédent » retire seulement la dernière et la remet dans les cases
   // (même en revenant sur le champ : sinon le retour au champ d'avant effacerait toutes les pièces de la ligne)
   if (E.champ && EST_PIECES(E.champ.k) && (PC.ajoutees > 0 || piecesSurLaLigne())) return actionPieces('precedent');
@@ -1848,7 +2143,8 @@ function piecesSurLaLigne() {
   return c && c.forme && c.forme.text ? P.Segment(c.forme.text, c.s).items.length : 0;
 }
 
-function arreter() {
+async function arreter() {
+  await quitterModif();
   E.pile = []; E.champ = null;
   vue('vAccueil');
   $('hPage').textContent = 'Sélika Immobilier';
@@ -1915,7 +2211,7 @@ Office.onReady(async (info) => {
   $('btnPhrase').onclick = () => garde(() => repondre('phrase'));
   $('btnPasser').onclick = () => garde(() => repondre('passer'));
   $('btnPrecedent').onclick = () => garde(precedent);
-  $('btnArreter').onclick = arreter;
+  $('btnArreter').onclick = () => garde(arreter);
   $('btnNiveau').onclick = () => garde(() => actionPieces('niveau'));
   $('btnConnexion').onclick = () => garde(boutonConnexion);
   $('btnConnexionMenu').onclick = () => { ouvrirMenu(false); garde(boutonConnexion); };
@@ -2018,6 +2314,54 @@ const SCENARIO_APPART = {
   'distance': [['ok', '300'], ['ok', '800'], ['ok', '1200']],
 
 };
+// réponses modifiées après coup, depuis la relecture : [champ, réponse ('' : laissé vide, null : annulé)] ou [champ, pièce, surface]
+const MODIFS = {
+  maison: [['type de bien', 'villa d’architecte'], ['menuiseries', 'aluminium'], ['menuiseries', null], ['conseiller', 'Conseiller ESSAI'], ['conseiller', 'Conseillère TEST'],
+    ['adresse', '184 boulevard de la Plage'], ['prix bas', '640000'], ['surface du terrain', '900'], ['travaux récents', ''], ['+ pièce', 'WC', '1,5'], ['+ pièce', 'chambre 2', null]],
+  appartement: [['type d’appartement', 'de type 4'], ['étage', ''], ['étage', 'au troisième étage'], ['à proximité', 'du port, de la gare et de la plage'], ['distance', '350'],
+    ['civilité', 'Madame'], ['+ annexe', 'balcon', null], ['+ pièce', 'chambre 1', '11,8']],
+};
+async function essaiModifs(type) {
+  const textes = () => PowerPoint.run(async (ctx) => (await lireAvis(ctx)).flatMap((p) => p.formes.filter((f) => f.text).map((f) => f.text.split(FIN_LIGNE))).flat());
+  for (const [k, v, su] of MODIFS[type]) {
+    const avant = await textes(), piece = EST_PIECES(k);
+    if ($('vRelecture').hidden) await garde(relire);
+    const ok = await modifier(piece ? { k, nom: v } : { k }, true);
+    if (!ok) { log(`Modif ${k} : introuvable`, true); continue; }
+    const case_ = $('saisie').value;
+    if (piece) {
+      $('surfH').value = su || '99';
+      await garde(() => actionPieces('ajouter'));
+      if (su) await garde(async () => { await actionPieces('fin'); if (E.champ && E.champ.modif) await actionPieces('fin'); });
+      else await garde(precedent);
+    } else if (v === null) await garde(precedent);
+    else {
+      champSaisie().value = v;
+      await garde(() => repondre(v ? 'ok' : 'vide'));
+      if (E.champ && E.champ.modif) await garde(precedent);   // (prix haut proposé à la suite)
+    }
+    const apres = await textes(), de = avant.filter((x) => !apres.includes(x)), a = apres.filter((x) => !avant.includes(x));
+    log(`Modif ${k} (« ${case_} » -> ${v === null || (piece && !su) ? 'annulé' : '« ' + v + (su ? ' ' + su : '') + ' »'}) : ${de.length} ligne(s) changée(s) ; ${a.map((x) => x.trim().slice(0, 170)).join(' / ')} ; retour ${$('vRelecture').hidden ? 'ailleurs' : 'relecture'}`);
+  }
+}
+// clic simulé dans l'avis : le curseur est posé sur un mot, l'outil doit se rouvrir sur la bonne réponse
+async function essaiClics(type) {
+  const mots = type === 'maison' ? ['d’architecte', 'aluminium', 'WC (1,50', 'Garage', '640'] : ['de type 4', 'troisième étage', 'chambre 2', 'gare et', '1 200', 'Madame'];
+  for (const m of mots) {
+    if ($('vRelecture').hidden) await garde(relire);
+    SEL.ignorerJusqu = 0; E.essai = false;
+    await garde(() => PowerPoint.run(async (ctx) => {
+      const x = (await lireAvis(ctx)).flatMap((p) => p.formes.map((f) => ({ p, f }))).find((y) => y.f.text && y.f.text.split(T.NBSP).join(' ').indexOf(m) >= 0);
+      if (!x) return;
+      ctx.presentation.setSelectedSlides([x.p.id]); await ctx.sync();
+      x.f.tr.getSubstring(x.f.text.split(T.NBSP).join(' ').indexOf(m) + 1, 1).setSelected(); await ctx.sync();
+    }));
+    for (let i = 0; i < 15 && !(E.champ && E.champ.modif); i++) await new Promise((ok) => setTimeout(ok, 200));
+    E.essai = true;
+    log(`Clic sur « ${m} » : ${E.champ && E.champ.modif ? $('hTitre').textContent + ' = « ' + champSaisie().value + ' »' : 'RIEN'}`, !(E.champ && E.champ.modif));
+    if (E.champ && E.champ.modif) await garde(precedent);
+  }
+}
 async function essaiAuto() {
   if (await PowerPoint.run(async (ctx) => (await lireRepere(ctx, 'ESSAI_FAIT')) !== '')) { log('Essai automatique déjà joué sur ce fichier.'); return; }
   log('Essai automatique : début.');
@@ -2088,6 +2432,8 @@ async function essaiAuto() {
     for (const x of REL.infos) log(`Relecture : ${x.titre} = ${x.v} (p. ${x.page})`);
     for (const x of REL.revoir) log(`Relecture : à revoir = ${x.t} (p. ${x.page})`);
   }
+  await essaiModifs(appart ? 'appartement' : 'maison');
+  await essaiClics(appart ? 'appartement' : 'maison');
   await PowerPoint.run(async (ctx) => { ctx.presentation.tags.add('ESSAI_FAIT', new Date().toISOString()); await ctx.sync(); });
   log(`Registre : ${REG ? REG.lignes.length + ' lignes' : 'absent'} ; mise à jour mensuelle ${window.Registre ? 'prête' : 'absente'}`);
   log(`Essai automatique : fin (${Math.round((performance.now() - t0) / 1000)} s).`);

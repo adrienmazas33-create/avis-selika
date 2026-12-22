@@ -99,6 +99,7 @@
   function SansNumero(nom) {
     nom = String(nom).trim();
     const d = nom.lastIndexOf(' ');
+    if (/n°\s*[0-9]+$/.test(nom)) return nom;   // (« cave n° 12 » : un numéro de lot, pas un rang)
     return d > 0 && /^[0-9]+$/.test(nom.slice(d + 1)) ? nom.slice(0, d).trim() : nom;
   }
   function rang(t, s, k) { let n = 0, p = t.indexOf('[' + k + ']'); while (p >= 0 && p <= s) { n++; p = t.indexOf('[' + k + ']', p + 1); } return n; }
@@ -159,7 +160,7 @@
           if (nom.indexOf(' (') >= 0) nom = nom.slice(0, nom.indexOf(' ('));
           nom = nom.trimEnd().replace(/\.$/, '');
           const sp = nom.lastIndexOf(' ');
-          if (sp > 0 && /^[0-9]+$/.test(nom.slice(sp + 1))) {
+          if (sp > 0 && /^[0-9]+$/.test(nom.slice(sp + 1)) && !/n°$/.test(nom.slice(0, sp).split(NBSP).join(' ').trim())) {
             const base = nom.slice(0, sp).split(NBSP).join(' ').trim().toLowerCase();
             if (passe === 1) cpt[base] = (cpt[base] || 0) + 1;
             else {
@@ -244,6 +245,36 @@
     return t.slice(a + 1, debutLigne(t, s)).split(FIN).map((x) => x.split(NBSP).join(' ').replace(/\t/g, '').trim()).filter(Boolean);
   }
   function NumeroNiveau(t, s) { const l = lignesAvant(t, s); return l ? l.length + 1 : 1; }
+  // niveaux déjà remplis sous la ligne en cours (pièces rouvertes sur un niveau du haut)
+  function NiveauxApres(t, s) {
+    const a = t.indexOf('comprenant :');
+    if (a < 0 || a > s) return [];
+    const r = [];
+    for (const x of t.slice(finLigne(t, s) + 1).split(FIN)) {
+      if (EstLigneAnnexes(x) || /^\s*B \//.test(x)) break;
+      if (x.trim() && /\(|;/.test(x)) r.push(x.split(NBSP).join(' ').replace(/\t/g, '').trim());
+    }
+    return r;
+  }
+  // lignes de pièces et d'annexes terminées : [{ k, s, e }] (e : dernier caractère de la ligne)
+  function LignesFaites(t) {
+    const b = t ? Bloc(t) : null;
+    if (!b) return [];
+    const r = [];
+    for (let p = b.a; p < b.b;) {
+      const q = Math.min(finLigne(t, p), b.b), x = t.slice(p, q);
+      if (x.trim() && x.indexOf('[') < 0) r.push({ k: EstLigneAnnexes(x) ? '+ annexe' : '+ pièce', s: p, e: q - 1 });
+      p = q + 1;
+    }
+    return r;
+  }
+  // Rouvre une ligne terminée (l'inverse de FinListe) : « Séjour. » -> « Séjour ; [+ pièce]. »
+  function Rouvrir(t, ligne) {
+    let i = ligne.e + 1;
+    while (i > ligne.s && /[\s.]/.test(t[i - 1])) i--;
+    const champ = '[' + ligne.k + ']';
+    return { t: t.slice(0, i) + ' ; ' + champ + t.slice(i), s: i + 3, e: i + 2 + champ.length };
+  }
   function NomNiveau(t, s) {
     const x = t.slice(debutLigne(t, s), s), d = x.indexOf(' : ');
     if (d < 0) return '';
@@ -271,7 +302,9 @@
     const r = l.map((x, i) => { const d = x.indexOf(' : '); return { etat: 'ok', nom: d > 0 ? x.slice(0, d).trim() : 'Niveau ' + (i + 1), total: SommeM2(x) }; });
     const n = r.length + 1;
     r.push({ etat: 'cours', nom: NomNiveau(t, s) || NiveauParDefaut(n, config, appart) || 'Niveau ' + n });
-    for (let k = n + 1; k <= NiveauxAttendus(config); k++) r.push({ etat: 'apres', nom: NiveauParDefaut(k, config, appart) || 'Niveau ' + k });
+    const ap = NiveauxApres(t, s);
+    ap.forEach((x, i) => { const d = x.indexOf(' : '); r.push({ etat: 'ok', nom: d > 0 ? x.slice(0, d).trim() : 'Niveau ' + (n + 1 + i), total: SommeM2(x) }); });
+    for (let k = n + 1 + ap.length; k <= NiveauxAttendus(config); k++) r.push({ etat: 'apres', nom: NiveauParDefaut(k, config, appart) || 'Niveau ' + k });
     return r;
   }
 
@@ -364,7 +397,7 @@
   }
 
   const P = { TexteSurfaces, SurfacesPiece, CouperSurface, Segment, SansNumero, Numeroter, Renumeroter, Ajouter, Modifier,
-    Remplacer, FinListe, NouveauNiveau, NumeroNiveau, NomNiveau, NiveauxAttendus, NiveauParDefaut, ResumeNiveaux, SommeM2,
+    Remplacer, FinListe, NouveauNiveau, NumeroNiveau, NiveauxApres, LignesFaites, Rouvrir, NomNiveau, NiveauxAttendus, NiveauParDefaut, ResumeNiveaux, SommeM2,
     AnnexesM2, Totaux, SurfaceAnnexe, Frequentes, Toutes, Ecarts };
   if (typeof module !== 'undefined' && module.exports) module.exports = P;
   else racine.Pieces = P;

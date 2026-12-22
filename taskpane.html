@@ -398,6 +398,17 @@
   .passes li.reste::after { content: "›"; margin-left: auto; font-size: 20px; color: #9aa4a0; line-height: 1; }
   .passes li.reste:hover { box-shadow: 0 0 0 1.5px var(--vert); }
   #finTexte { color: var(--gris); font-size: 13px; margin: 0 2px 12px; }
+  /* 22/12/2026 : ventes avec leur adresse ; réponses déjà données cliquables pour les modifier */
+  .qListe { max-height: 340px; overflow-y: auto; padding-right: 10px; }
+  .qListe li { gap: 10px; }
+  .qListe li > div { min-width: 0; flex: 1; }
+  .qListe li > div b { display: block; line-height: 1.3; }
+  .qListe li > span { text-align: right; white-space: nowrap; }
+  .qListe li > span b { color: var(--encre); font-size: 12.5px; }
+  .qListe .qSans { color: var(--gris); font-weight: 400; font-style: italic; }
+  .qListe .sk { display: block; width: 80%; margin: 2px 0 4px; }
+  .liste li.va, #niveaux li.va { cursor: pointer; }
+  .liste li.va:hover, #niveaux li.va:hover { color: var(--vertf); text-decoration: underline; }
 </style>
 </head>
 <body>

@@ -61,5 +61,18 @@ egal(P.NouveauNiveau(t, champ(t, '+ pièce').s, champ(t, '+ pièce').e), null, '
 // écarts paragraphe par paragraphe
 egal(JSON.stringify(P.Ecarts('a\rSéjour ; [x].\rb', 'a\rSéjour ; Cuisine ; [x].\rb')), JSON.stringify([{ pos: 11, len: 0, txt: 'Cuisine ; ' }]), 'écarts');
 egal(P.Frequentes(['Séjour', 'Cuisine', 'Chambre', 'Bureau'], (x) => ({ Bureau: 3 })[x], '+ pièce', false).join(','), 'Bureau,Séjour,Cuisine,Chambre', 'boutons fréquents');
+// rouvrir une ligne terminée (l'inverse de « Terminer »)
+const FAIT = `Une villa à étage comprenant :\r\rAu rez-de-chaussée : Séjour (32${N}m²) ; WC.\r\rÀ l’étage : Chambre 1 (12${N}m²) ; chambre 2.\r\rAnnexes : Garage (18${N}m²) ; terrasse.`;
+const lf = P.LignesFaites(FAIT);
+egal(lf.map((x) => x.k + ':' + FAIT.slice(x.s, x.s + 6)).join('|'), '+ pièce:Au rez|+ pièce:À l’ét|+ annexe:Annexe', 'lignes terminées');
+for (const x of lf) { const o = P.Rouvrir(FAIT, x); egal(o.t.slice(o.s, o.e + 1), '[' + x.k + ']', 'ligne rouverte : le champ'); egal(P.FinListe(o.t, o.s, o.e), FAIT, 'ligne rouverte puis refermée : identique'); }
+const CAVE = `Un appartement comprenant :\rChambre 1 (12${N}m²) ; chambre 2.\rAnnexes : Cave n° 12 ; parking couvert.`;
+const oc = P.Rouvrir(CAVE, P.LignesFaites(CAVE)[0]), rc = P.Remplacer(oc.t, oc.s, oc.e, '+ pièce', 2, 'chambre', '10', '');
+egal(P.FinListe(rc.t, rc.s, rc.e), CAVE.replace('chambre 2.', `chambre 2 (10${N}m²).`), 'pièce corrigée : le numéro de la cave reste');
+egal(P.SansNumero('cave n° 12') + '/' + P.SansNumero('chambre 2'), 'cave n° 12/chambre', 'numéro de lot gardé');
+const o1 = P.Rouvrir(FAIT, lf[0]);
+egal(P.Segment(o1.t, o1.s).items.map((x) => x.nom).join(','), 'Séjour,WC', 'pièces de la ligne rouverte');
+egal(P.NiveauxApres(o1.t, o1.s).length, 1, 'un niveau rempli sous la ligne rouverte');
+egal(P.ResumeNiveaux(o1.t, o1.s, 'à étage', false).map((x) => x.etat).join(','), 'cours,ok', 'niveaux : le premier rouvert, l’étage fait');
 console.log(`${n - ko}/${n} essais réussis`);
 process.exit(ko ? 1 : 0);
