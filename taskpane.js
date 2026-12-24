@@ -3,7 +3,7 @@
    (Valider, Précédent, Passer, Laisser vide, Retirer la phrase), recopie partout, repères compatibles avec le VBA.
    Les règles de texte sont dans texte.js (portées d'Avis.bas). */
 'use strict';
-const VERSION = '0.19.0';
+const VERSION = '0.19.1';
 const A = window.Adresse;
 const P = window.Pieces;
 const T = window.Texte;
